@@ -642,10 +642,10 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-/* Open diff: the call's diff in a popup over the chat, in the chat's own colours (body and tool blocks). */
+/* Open diff: the call's diff in a popup over the chat, in the chat's own colours; the border is the messages' accent bar. */
 .diff-popup {
   background: var(--vscode-editor-background);
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  border: 1px solid var(--praxis-accent);
   border-radius: 4px;
   box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
   color: var(--vscode-foreground);
@@ -658,7 +658,7 @@ summary:focus-visible {
 
 .diff-popup-header {
   align-items: center;
-  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  border-bottom: 1px solid var(--praxis-accent);
   display: flex;
   gap: 8px;
   padding: 6px 8px;
