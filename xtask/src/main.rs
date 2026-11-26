@@ -2,6 +2,7 @@
 //! `cargo xtask eval` runs the model evals (SPEC §14); `vscode-smoke` drives a real VS Code (SPEC §14).
 
 mod eval;
+mod shots;
 mod smoke;
 
 use anyhow::{Context, Result, bail};
@@ -41,11 +42,14 @@ async fn async_main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.split_first() {
         Some((command, _)) if command == "vsix" => vsix(),
-        Some((command, _)) if command == "vscode-smoke" => smoke::vscode_smoke().await,
+        Some((command, [])) if command == "vscode-smoke" => smoke::vscode_smoke(None).await,
+        Some((command, [flag, dir])) if command == "vscode-smoke" && flag == "--shots" => {
+            smoke::vscode_smoke(Some(dir.into())).await
+        }
         Some((command, rest)) if command == "eval" => eval::eval(rest, workspace_root()?).await,
         // Runs inside the sandbox that `eval` starts.
         Some((command, [spec])) if command == "eval-agent" => eval::agent_main(spec).await,
-        _ => bail!("usage: cargo xtask vsix | vscode-smoke | eval --model <id>"),
+        _ => bail!("usage: cargo xtask vsix | vscode-smoke [--shots <dir>] | eval --model <id>"),
     }
 }
 

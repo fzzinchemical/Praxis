@@ -1,6 +1,7 @@
 //! `cargo xtask vscode-smoke`: a real VS Code, the built extension, and the fake model server
 //! (SPEC §14). It needs a display (`xvfb-run`) and is kept out of `scripts/verify`.
 
+use crate::shots::{self, Shots};
 use crate::{run, vsix, workspace_root};
 use anyhow::{Context, Result, bail};
 use futures::{SinkExt, StreamExt};
@@ -24,10 +25,12 @@ const MODEL: &str = "m";
 const PROMPT: &str = "Say hi";
 const REPLY: &str = "Hello from the fake model";
 /// Our UI document: VS Code nests the webview's content in the host frame's `active-frame`.
-const FRAME: &str = "(document.getElementById('active-frame')?.contentDocument ?? document)";
+pub(crate) const FRAME: &str =
+    "(document.getElementById('active-frame')?.contentDocument ?? document)";
 const OVERALL: Duration = Duration::from_secs(240);
 
-pub async fn vscode_smoke() -> Result<()> {
+/// With `shots`, also saves screenshots of the panel there (`shots::take`).
+pub async fn vscode_smoke(shots: Option<PathBuf>) -> Result<()> {
     if let Some(tool) = missing_tool(&env::var_os("PATH").unwrap_or_default()) {
         bail!(
             "`{tool}` not on PATH; install VS Code and `xorg-server-xvfb` (pacman -S xorg-server-xvfb)"
@@ -50,7 +53,15 @@ pub async fn vscode_smoke() -> Result<()> {
     // Electron's IPC socket lives under the profile, and a socket path is capped at 108 bytes.
     let data = env::temp_dir().join(format!("pxsmoke-{}", std::process::id()));
     let _ = fs::remove_dir_all(&data);
+    let settings = data.join("User/settings.json");
+    fs::create_dir_all(data.join("User"))?;
+    fs::write(&settings, shots::settings(shots::DARK))?;
     let server = fake_server().await;
+    let shots = shots.map(|dir| Shots {
+        dir,
+        settings,
+        server: &server,
+    });
     let Profile {
         home,
         xdg,
@@ -68,13 +79,19 @@ pub async fn vscode_smoke() -> Result<()> {
     // `process_group(0)` lets `stop` take down xvfb-run's Xvfb along with VS Code.
     let mut code = Command::new("xvfb-run")
         // `--wait` keeps the CLI alive: without it `code` returns at once and xvfb-run kills the display.
-        .args(["-a", "code", "--wait", "--user-data-dir"])
+        .args([
+            "-a",
+            "-s",
+            "-screen 0 1440x900x24",
+            "code",
+            "--wait",
+            "--user-data-dir",
+        ])
         .arg(&data)
         .arg("--extensions-dir")
         .arg(&exts)
         .arg("--extensionDevelopmentPath")
         .arg(&ext)
-        .arg("--disable-extensions")
         .arg(format!("--remote-debugging-port={port}"))
         .arg(&ws)
         .env_clear()
@@ -89,7 +106,7 @@ pub async fn vscode_smoke() -> Result<()> {
         .spawn()
         .context("failed to start xvfb-run")?;
 
-    let result = match tokio::time::timeout(OVERALL, drive(port, &mut code)).await {
+    let result = match tokio::time::timeout(OVERALL, drive(port, &mut code, shots.as_ref())).await {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!("timed out after {OVERALL:?}")),
     };
@@ -105,7 +122,7 @@ pub async fn vscode_smoke() -> Result<()> {
     Ok(())
 }
 
-async fn drive(port: u16, code: &mut Child) -> Result<()> {
+async fn drive(port: u16, code: &mut Child, shots: Option<&Shots<'_>>) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(60);
     let page = wait_target(port, code, until, is_workbench)
         .await?
@@ -121,7 +138,11 @@ async fn drive(port: u16, code: &mut Child) -> Result<()> {
         }
     };
     eprintln!("vscode-smoke: chat webview found, sending the prompt");
-    send_prompt(&mut Cdp::connect(&webview).await?, 1).await?;
+    let mut ui = Cdp::connect(&webview).await?;
+    send_prompt(&mut ui, 1).await?;
+    if let Some(shots) = shots {
+        shots::take(shots, &mut workbench, &mut ui).await?;
+    }
     // An extension host restart kills the agent; the panel must come back wired to a new one.
     eprintln!("vscode-smoke: restarting the extension host");
     run_command(&mut workbench, "Developer: Restart Extension Host").await?;
@@ -154,11 +175,15 @@ async fn restored_chat(port: u16, old: &str) -> Result<String> {
             let Ok(mut ui) = Cdp::connect(url).await else {
                 continue;
             };
-            let shown = ui
+            // A target that can't run the probe (one closing, or not a page) is just not ours.
+            let Ok(shown) = ui
                 .eval(&format!(
                     "{FRAME}.getElementById('output')?.textContent ?? ''"
                 ))
-                .await?;
+                .await
+            else {
+                continue;
+            };
             if shown.as_str().is_some_and(|text| text.contains(REPLY)) {
                 return Ok(url.to_owned());
             }
@@ -198,12 +223,17 @@ fn is_workbench(target: &Value) -> bool {
             .is_some_and(|u| u.starts_with("vscode-file://"))
 }
 
-/// Our webview's own document, whose title is set in `editors/vscode/webview.html`.
+/// Our webview's own document, whose title is set in `editors/vscode/webview.html`. A webview's
+/// service worker shares its URL but has no document, so workers never match.
 fn is_webview(target: &Value) -> bool {
-    target["title"] == "Praxis"
-        || target["url"]
-            .as_str()
-            .is_some_and(|u| u.starts_with("vscode-webview://"))
+    let worker = target["type"]
+        .as_str()
+        .is_some_and(|kind| kind.ends_with("worker"));
+    !worker
+        && (target["title"] == "Praxis"
+            || target["url"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("vscode-webview://")))
 }
 
 fn pick_target(list: &Value, matches: fn(&Value) -> bool) -> Option<String> {
@@ -380,7 +410,7 @@ fn response_complete(raw: &[u8]) -> bool {
 }
 
 /// Minimal Chrome DevTools Protocol client: JSON-RPC over one websocket per target.
-struct Cdp {
+pub(crate) struct Cdp {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     next_id: u64,
 }
@@ -393,7 +423,7 @@ impl Cdp {
         Ok(Self { ws, next_id: 0 })
     }
 
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.next_id += 1;
         let id = self.next_id;
         let request = json!({"id": id, "method": method, "params": params});
@@ -419,7 +449,7 @@ impl Cdp {
         self.call("Input.dispatchKeyEvent", params).await.map(drop)
     }
 
-    async fn eval(&mut self, expression: &str) -> Result<Value> {
+    pub(crate) async fn eval(&mut self, expression: &str) -> Result<Value> {
         let reply = self
             .call(
                 "Runtime.evaluate",
@@ -445,6 +475,14 @@ mod tests {
         ]);
         assert_eq!(pick_target(&list, is_workbench).as_deref(), Some("ws://a"));
         assert_eq!(pick_target(&list, is_webview).as_deref(), Some("ws://b"));
+    }
+
+    #[test]
+    fn a_webview_service_worker_is_not_the_webview() {
+        let worker = json!({"type": "service_worker", "url": "vscode-webview://x/sw.js"});
+        let frame = json!({"type": "iframe", "url": "vscode-webview://x/index.html"});
+        assert!(!is_webview(&worker));
+        assert!(is_webview(&frame));
     }
 
     #[test]
@@ -571,7 +609,7 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        drive(port, &mut code).await.unwrap();
+        drive(port, &mut code, None).await.unwrap();
     }
 
     #[test]

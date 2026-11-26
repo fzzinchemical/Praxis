@@ -29,6 +29,7 @@ Praxis: local-first Rust coding agent harness (LM Studio default, Anthropic opt-
 | Model evals (slow, needs a server, not in verify) | `cargo xtask eval --model <id>` |
 | Prove eval checks (no model, not in verify) | `./scripts/prove-evals` |
 | Real VS Code smoke (needs `xvfb-run`, not in verify) | `cargo xtask vscode-smoke` |
+| Panel screenshots, dark and light (review UI changes) | `cargo xtask vscode-smoke --shots <dir>` |
 
 ## Hard rules
 
