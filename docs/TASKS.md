@@ -522,10 +522,9 @@ flowchart LR
   - **Needs:** T15.1.
   - **Done when:** `--shots` also captures a high-contrast theme, and the live RAM/VRAM poll is paused so images are stable. `scripts/release` prints the shot directory to look at before `--publish`. No pixel diffing (fonts and timing make it flaky).
 
-- [ ] **T15.7 Prefix-cache audit** (§7) · perf
+- [x] **T15.7 Prefix-cache audit** (§7) · perf
   - **Why:** `TODO.md`: large models seem to reprocess the whole chat after short exchanges. llama.cpp reuses only the longest common prefix, so any byte change early in the request costs a full reprocess.
-  - **Needs:** none.
-  - **Done when:** `cargo xtask cache-audit` sends two consecutive turns through the fake server, prints the first differing byte offset of the two request bodies, and fails when it lies before the previous request's end. Every cause found gets a regression test. A note in `docs/RESEARCH.md` records LM Studio's prompt-processing time for both turns on one real model, or says it was not measured.
+  - **Done (2026-11-26):** `cargo xtask cache-audit` runs two user turns (reasoning, a Read call, a second prompt) through the real agent and a fake server, and checks that every request's messages extend the previous request's byte for byte. No divergence was found; reasoning is never sent back. The literal "first differing byte" rule always fires on a pure append (the JSON closes after `messages`), so the audit compares messages. Real-model timings are in [RESEARCH.md §Prompt cache on LM Studio](RESEARCH.md#prompt-cache-on-lm-studio-measured-2026-11-26).
 
 - [ ] **T15.8 Measure the repeat nudge** (§7) · *Should* · eval-gated
   - **Why:** T14.8 idea 1, and the Wikipedia docs re-read loop (`TODO.md`). The nudge already exists (`REPEAT_NUDGE`, `agent/mod.rs:191`, injected at the tail), but no eval has shown its effect.
@@ -565,12 +564,12 @@ flowchart LR
 
 ## M16: Proposed: competitive upgrades
 
-> From the competitive research of 2026-11-26 ([RESEARCH.md §Competitive upgrades](RESEARCH.md#competitive-upgrades-2026-11-26)): Claude Code, Codex, Cursor, Copilot, Cline, OpenCode, Aider, Goose, Continue, Zed, Crush and Amp, compared on performance, intuitiveness and usability within Praxis's limits (one GPU, Rust only, ACP, Claude Code compatibility). **Proposed, not yet accepted:** the owner sets the priority order. The research's order is T16.2 (cache), then T16.4 (check gate), then T16.1 (statistics), because T16.1 gates every eval-gated task. Repo facts were spot-checked on 2026-11-26. No task needs a new crate except T16.14 (`HUMAN`).
+> From the competitive research of 2026-11-26 ([RESEARCH.md §Competitive upgrades](RESEARCH.md#competitive-upgrades-2026-11-26)): Claude Code, Codex, Cursor, Copilot, Cline, OpenCode, Aider, Goose, Continue, Zed, Crush and Amp, compared on performance, intuitiveness and usability within Praxis's limits (one GPU, Rust only, ACP, Claude Code compatibility). Owner's order (2026-11-26): T16.2 (slow later turns), then T16.4 (check gate), then T16.1 (statistics), because T16.1 gates every eval-gated task. Repo facts were spot-checked on 2026-11-26. No task needs a new crate except T16.14 (`HUMAN`).
 
 ```mermaid
 flowchart LR
     T16_1["T16.1<br/>Eval statistics + harder tasks"]
-    T16_2["T16.2<br/>Hybrid-model cache rescue"]
+    T16_2["T16.2<br/>What slows later turns"]
     T16_3["T16.3<br/>praxis tune"]
     T16_4["T16.4<br/>Executable done-gate"]
     T16_5["T16.5<br/>All Claude Code hook events"]
@@ -587,7 +586,6 @@ flowchart LR
     T15_7(["T15.7"])
     T15_7 -.-> T16_2
     T16_1 --> T16_3
-    T16_2 --> T16_6
     T16_2 --> T16_10
     T16_2 --> T16_9
     T16_3 --> T16_11
@@ -609,10 +607,16 @@ flowchart LR
   - **Needs:** none.
   - **Done when:** `cargo xtask eval --compare a.json b.json` prints per-task deltas with Wilson 95% CIs and a sign test from paired runs. The board shows median prefill time (TTFT, `first_token_ms`) apart from decode tok/s, plus a cache-miss count. 10–20 new multi-file tasks on larger repos are added, each proven by `./scripts/prove-evals`.
 
-- [ ] **T16.2 Hybrid-model cache rescue** (§7) · perf
-  - **Why:** qwen3.5-4b is a hybrid recurrent model (`architecture: qwen35`, `context_checkpoints: 32`). llama.cpp reprocesses the whole prompt for it even on a pure append ([llama.cpp #24714](https://github.com/ggml-org/llama.cpp/issues/24714), [#21383](https://github.com/ggml-org/llama.cpp/issues/21383)), so the append-only prefix may save nothing on the default model. T15.7 checks request bytes only.
+- [ ] **T16.2 Find what makes later turns slow** (§7) · perf · measurements queued
+  - **Why:** `TODO.md`: larger models seem to reload the whole conversation after short exchanges. The research's suspect, no prompt cache on the hybrid qwen3.5-4b, was **not** reproduced. In LM Studio an appended turn on a 10.4k-token prompt took 0.70 s against 7.42 s cold, and in real agent runs the time to first token followed the new tokens only ([RESEARCH.md §Prompt cache on LM Studio](RESEARCH.md#prompt-cache-on-lm-studio-measured-2026-11-26)). No code path unloads a model between turns of one chat (`AdminClient::unload` has no callers). The slowdown must come from one of the causes below.
   - **Needs:** T15.7.
-  - **Done when:** `cargo xtask cache-audit --real <model>` reports turn-2 TTFT ÷ turn-1 TTFT at a 16k-token history for qwen3.5-4b and a non-hybrid control (gemma). It then tries #24714's workaround (earlier turns as separate messages, the assistant turn sent back byte-identical), LM Studio's stateful `/api/v1/chat` with `previous_response_id`, and `parallel` 1 vs 4. Target ≤ 0.25 on 4b; every result is recorded in RESEARCH.md, including "no fix possible".
+  - **Measurements queued (owner, 2026-11-26):** run later, on small models only (qwen3.5-4b, 2b or 0.8b; never a 27B or any model larger than the 16 GB of VRAM). One measurement at a time on the one LM Studio server. Record time to first token per request (`first_token_ms`) and the `/api/v1/models` `loaded_instances` at each turn boundary.
+  - **Causes to confirm or rule out:**
+    1. **A reopened chat or new `praxis acp` process** (each panel spawns its own, `praxis-vscode/src/lib.rs:774`; `session/load` replays to the client only), so the first prompt prefills the whole history once. Measure the first and second prompt after reopening a chat. A second load also happens when the loaded instance's context is below the requested one (`provider/admin.rs:94`).
+    2. **Compaction** rewrites early history when the prompt passes 80% of the context (`context/budget.rs:59`, masking in `context/compaction.rs`), so everything after the first masked result is reprocessed. Look for a time-to-first-token spike on the turn that crosses the threshold.
+    3. **Subagents and other chat panels** send different prompts to the same server and may evict this chat's cache (LM Studio loads with `parallel: 4`). Alternate prompts between two panels on one model, against one panel alone.
+    4. **A model larger than VRAM** is partly offloaded, so every prefill is slow even when the cache works. This is not a harness bug: T16.8 should warn at setup, and T16.9 should show it.
+  - **Done when:** each cause is confirmed or ruled out with numbers in RESEARCH.md. Each confirmed cause gets a fix with a regression test (for example, prewarming the history after `session/load` as in T16.10, or masking that keeps the cached prefix longer) or a follow-up task.
 
 - [ ] **T16.3 `praxis tune`: per-model profiles learned from evals** (§7) · perf · differentiator
   - **Why:** the best settings flip sign between models and VRAM sizes (MTP: decode +24–67% but prefill −22–26% on 16 GB). No competitor tunes itself.
@@ -631,7 +635,7 @@ flowchart LR
 
 - [ ] **T16.6 Reasoning on or off per step** (§7) · perf
   - **Why:** the 4b model offers reasoning `off|on` (default `on`), and Praxis never sets it.
-  - **Needs:** T16.2 (to confirm that toggling keeps the cached prefix).
+  - **Needs:** none. Check that toggling keeps the cached prefix by timing two requests, the T16.2 way.
   - **Done when:** a profile field `reasoning = auto|on|off` is sent per request (`auto` = on for a turn's first reply and after a failed tool result). First check whether LM Studio's OpenAI-compatible endpoint accepts it (unverified). A targeted eval reports 4b wall time and success for auto vs on.
 
 - [ ] **T16.7 Undo that covers Bash and subagents** (§10) · usability · beats Claude Code
@@ -649,7 +653,7 @@ flowchart LR
   - **Done when:** the panel footer estimates the wait before a request ("prefill ~18k tok ≈ 14 s") and marks a cache miss afterwards (TTFT ÷ measured prefill rate) with its likely cause: compaction, a memory change or a model swap. The core sends `_meta.praxis.timing`. `view.rs` tests cover the wording; a `--shots` image shows a miss.
 
 - [ ] **T16.10 Prefix prewarm** (§7) · perf
-  - **Needs:** T16.2 (on hybrid models it only helps if a checkpoint lands at the prefix end).
+  - **Needs:** T16.2 (worth it only if cause 1, a cold prefill after reopening a chat, is confirmed).
   - **Done when:** behind a profile flag, the stable prefix is sent with `max_tokens: 1` when a session opens, after a model swap back from a subagent, and after `/compact`. A fake-server test shows that body is a byte prefix of turn 1's. A real-model note reports turn-1 TTFT with and without prewarm.
 
 - [ ] **T16.11 MTP or draft-model decode for large models** (§7) · perf

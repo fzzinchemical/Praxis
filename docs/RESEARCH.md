@@ -185,6 +185,21 @@ Checked 2026-11-26. Mostly unverified: the sources are community captures and fo
 
 Implication: both tools use a reminder at the point of drift, not only a static rule. That supports T15.8.
 
+## Prompt cache on LM Studio (measured 2026-11-26)
+
+Measured on this machine (one 16 GB GPU, LM Studio with `parallel: 4`, `context_checkpoints: 32`, flash attention), for T15.7 and T16.2.
+
+**Raw probe:** a ~10.4k-token prompt (a source file as the system message), `/v1/chat/completions`, temperature 0. The script is not kept; the numbers are what matter.
+
+| Model | Cold | Exact repeat | Turn appended | Last message changed |
+|---|---|---|---|---|
+| qwen3.5-4b (hybrid `qwen35`) | 7.42 s | 0.16 s | **0.70 s** | 0.25 s |
+| gemma-4-12b-qat | 17.83 s | 0.49 s | **1.12 s** | 1.07 s |
+
+**Real agent runs** (`cargo xtask eval --model qwen3.5-4b --runs 1` on large-file-catalog, large-log-triage and seeded-bug-duration, 48 requests in total): time to first token follows the new tokens, about 250–300 ms plus roughly 1,400 new tokens per second. For example, request 24 of large-file-catalog had a 10,963-token prompt and its first token came after 455 ms; a full reprocess would take about 7.4 s. One outlier took 1,125 ms for 10 new tokens, likely a restore from an older checkpoint.
+
+**Conclusion:** the competitive research's first finding (llama.cpp [#24714](https://github.com/ggml-org/llama.cpp/issues/24714): no prompt cache on hybrid Qwen3.5) does not hold for Praxis on LM Studio. Its context checkpoints cover an appended turn. LM Studio reports no cached-token count on either API; only timing shows a hit. The slow later turns in `TODO.md` therefore have another cause; the candidates are in T16.2.
+
 ## Sources added for these sections
 
 | Short name | Paper | Status |
