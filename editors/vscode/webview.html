@@ -10,31 +10,30 @@
 <body>
 <main>
 <div id="output" role="log" tabindex="0" aria-live="polite" aria-label="Conversation"></div>
-<p id="status-bar" class="status-bar" role="status" aria-label="Agent status"></p>
-<form id="prompt-form">
+<form id="prompt-form" class="composer">
 <label for="prompt" class="visually-hidden">Message</label>
 <section id="queue" class="queue" aria-label="Queued prompts" hidden>
 <p id="queue-status" class="queue-status" hidden>Queue paused. <button type="button" id="queue-resume">Resume</button></p>
 <ol id="queue-list"></ol>
 </section>
-<textarea id="prompt" rows="2" aria-autocomplete="list" aria-controls="commands" placeholder="Ask Praxis. Enter sends, Shift+Enter adds a line. Shift+drag files here to attach."></textarea>
+<textarea id="prompt" rows="2" aria-autocomplete="list" aria-controls="commands" placeholder="Ask Praxis. Enter sends, Shift+Enter adds a line, / lists commands. Shift+drag files here to attach."></textarea>
 <div class="command-menu">
 <div id="commands" class="commands" role="listbox" aria-label="Commands" hidden></div>
 <div id="command-doc" class="command-doc" role="status" aria-live="polite" hidden></div>
 </div>
 <div id="context-bar" class="context-bar" role="group" aria-label="Attached context">
 <div id="chips" class="chips"></div>
-<button type="button" id="add-file" class="secondary">Add file</button>
+<button type="button" id="add-file" class="ghost" title="Attach a workspace file to the next prompt">+ Add file</button>
 <label class="toggle" title="Also send the errors and warnings VS Code shows for the active file (the Problems panel), so the agent can fix them."><input type="checkbox" id="problems"> Include problems</label>
 </div>
 <div class="composer-row">
 <div id="model-bar" class="model-bar">
-<label for="model">Model</label>
-<select id="model" disabled></select>
-<label for="mode">Permissions</label>
-<select id="mode" disabled></select>
+<label for="model" class="visually-hidden">Model</label>
+<select id="model" class="pill" title="Model" disabled></select>
+<label for="mode" class="visually-hidden">Permissions</label>
+<select id="mode" class="pill" title="Permission mode for tool calls" disabled></select>
+<button type="button" id="profile-gear" class="icon" aria-label="Model settings" title="Model settings" aria-expanded="false" aria-controls="profile-popover" disabled>⚙</button>
 <div id="mcp-chips" class="chips" aria-label="MCP servers"></div>
-<button type="button" id="profile-gear" class="secondary" aria-label="Model settings" title="Model settings" aria-expanded="false" aria-controls="profile-popover" disabled>⚙</button>
 <div id="profile-popover" class="profile-popover" role="dialog" aria-label="Model settings" tabindex="-1" hidden>
 <div id="profile-fields"></div>
 <p class="profile-hint">Saved values apply from the next chat. Escape closes.</p>
@@ -42,12 +41,16 @@
 </div>
 </div>
 <div class="composer-actions">
-<button type="button" id="stop" class="secondary">Stop</button>
-<button type="submit">Send</button>
+<button type="button" id="stop" class="stop">Stop</button>
+<button type="submit" class="send">Send</button>
 </div>
 </div>
 </form>
+<footer class="panel-footer">
+<p id="status-bar" class="status-bar" role="status" aria-label="Agent status"></p>
+<meter id="context-meter" class="context-meter" min="0" max="1" low="0.7" high="0.9" optimum="0" value="0" aria-label="Context used" hidden></meter>
 <p id="resources" class="resources" aria-label="System resources" title="Host RAM and GPU VRAM, used of total"></p>
+</footer>
 </main>
 </body>
 </html>

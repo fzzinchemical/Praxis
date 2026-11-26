@@ -243,6 +243,29 @@ pub fn status_line(model: &str, state: &str, usage: Option<(u32, u32)>) -> Strin
     }
 }
 
+/// The status bar's `data-phase`, which the stylesheet turns into a coloured dot: `idle`,
+/// `working`, or `waiting` when a permission prompt needs the user.
+pub fn phase_tag(phase: &Phase) -> &'static str {
+    match phase {
+        Phase::Idle => "idle",
+        Phase::Waiting => "waiting",
+        Phase::ProcessingPrompt | Phase::Generating | Phase::RunningTool => "working",
+    }
+}
+
+/// The context meter's fill, 0 to 1, and its tooltip; None until the agent reports a window size.
+pub fn context_fill(usage: Option<(u32, u32)>) -> Option<(f64, String)> {
+    let (used, size) = usage.filter(|(_, size)| *size > 0)?;
+    let fill = (f64::from(used) / f64::from(size)).min(1.0);
+    let label = format!(
+        "Context: {} / {} tokens ({:.0}%)",
+        tokens_k(used),
+        tokens_k(size),
+        fill * 100.0
+    );
+    Some((fill, label))
+}
+
 /// The playful words the busy indicator cycles through, one every two seconds: Pac-Man words mixed
 /// with thinking words.
 pub const WORKING_WORDS: [&str; 30] = [
@@ -711,6 +734,33 @@ mod tests {
             "Waiting for your answer"
         );
         assert_eq!(state_label(&Phase::RunningTool, None), "Running a tool");
+    }
+
+    #[test]
+    fn the_phase_tag_groups_every_busy_phase_as_working() {
+        assert_eq!(phase_tag(&Phase::Idle), "idle");
+        assert_eq!(phase_tag(&Phase::Waiting), "waiting");
+        for phase in [
+            Phase::ProcessingPrompt,
+            Phase::Generating,
+            Phase::RunningTool,
+        ] {
+            assert_eq!(phase_tag(&phase), "working");
+        }
+    }
+
+    #[test]
+    fn the_context_meter_fills_by_share_of_the_window_and_caps_at_full() {
+        assert_eq!(
+            context_fill(Some((14_200, 32_768))),
+            Some((
+                14_200.0 / 32_768.0,
+                "Context: 14k / 33k tokens (43%)".to_owned()
+            ))
+        );
+        assert_eq!(context_fill(Some((40_000, 32_000))).map(|f| f.0), Some(1.0));
+        assert_eq!(context_fill(Some((5, 0))), None);
+        assert_eq!(context_fill(None), None);
     }
 
     #[test]

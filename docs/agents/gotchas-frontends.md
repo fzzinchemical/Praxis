@@ -15,3 +15,5 @@
 - An extension host restart (an extension auto-update) leaves chat webviews open but never hands them to the new host; a panel serializer does not help (it runs on window reload only). `recover_orphans` closes them and reopens their sessions from `workspaceState`.
 - A `session/load` replays agent text, which sets the panel to Generating; the `ready` notice must idle the panel, or every prompt queues.
 - Webview buttons answer through one delegated click listener on the transcript (`output`); an element appended elsewhere (e.g. `body`) never gets its clicks.
+- The webview CSP has no `'unsafe-inline'` style or `img-src`: `setAttribute("style")` and `url(data:…)` in CSS are blocked. Drive visuals with classes, data attributes or native elements (`<meter>`), never inline styles.
+- A webview's service worker is a DevTools target with the webview's URL but no `document`; CDP code must skip `*worker` targets (`smoke::is_webview`).

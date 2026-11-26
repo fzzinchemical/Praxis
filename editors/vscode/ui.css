@@ -1,4 +1,22 @@
-/* Theme comes only from VS Code's CSS variables, so every colour follows the active theme. */
+/* Theme comes only from VS Code's CSS variables, so every colour follows the active theme.
+   Tints are mixed from theme colours with color-mix, never hard-coded. */
+
+/* One accent for the whole panel: the same theme colour the busy indicator's pac-man uses. */
+:root {
+  --praxis-accent: var(--vscode-textLink-foreground, #3794ff);
+  /* High-contrast themes define contrastBorder; every other theme falls back to the widget border. */
+  --praxis-border: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35))));
+  --praxis-subtle: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+  --praxis-hover: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+  --praxis-muted: var(--vscode-descriptionForeground);
+  --praxis-ok: var(--vscode-testing-iconPassed, #73c991);
+  --praxis-error: var(--vscode-errorForeground, #f14c4c);
+  --praxis-warning: var(--vscode-editorWarning-foreground, #cca700);
+  --praxis-mono: var(--vscode-editor-font-family, monospace);
+  /* Readable line length on a wide editor; the scroll container itself stays full width. */
+  --praxis-column: 880px;
+  --praxis-scrollbar: 10px;
+}
 
 html,
 body {
@@ -6,17 +24,12 @@ body {
   margin: 0;
 }
 
-/* One accent for the whole panel: the same theme colour the busy indicator's pac-man uses. */
-:root {
-  --praxis-accent: var(--vscode-textLink-foreground, #3794ff);
-}
-
 body {
   background: var(--vscode-editor-background);
   color: var(--vscode-foreground);
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 main {
@@ -24,7 +37,7 @@ main {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 0 16px 10px;
+  padding: 0 16px 6px;
 }
 
 .visually-hidden {
@@ -36,15 +49,39 @@ main {
   white-space: nowrap;
 }
 
-/* Conversation: the only part that scrolls. */
+/* ---------- Conversation: the only part that scrolls ---------- */
+
 #output {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 0;
+  /* Side padding centres a readable column while the scrollbar stays at the panel edge. */
+  /* The right side gives up the scrollbar's width, so the column lines up with the composer below.
+     Padding percentages resolve against main, which the composer shares. */
+  padding: 20px max(4px, calc((100% - var(--praxis-column)) / 2 - var(--praxis-scrollbar)))
+    20px max(4px, calc((100% - var(--praxis-column)) / 2));
+  scroll-padding-bottom: 16px;
+  scrollbar-gutter: stable;
+}
+
+/* A fixed width the padding above can count on, in the theme's slider colours. */
+#output::-webkit-scrollbar {
+  width: var(--praxis-scrollbar);
+}
+
+#output::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background);
+}
+
+#output::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
+#output::-webkit-scrollbar-thumb:active {
+  background: var(--vscode-scrollbarSlider-activeBackground);
 }
 
 /* Hidden while a session replays; the panel shows it at the bottom once ready (Ui::reveal). */
@@ -61,124 +98,387 @@ main {
   margin: 0;
 }
 
-/* Your prompts sit right in a bubble; the agent's replies sit left under an accent rule. */
+/* Your prompts sit right in an accent-tinted bubble. */
 .user {
   align-self: flex-end;
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  border-radius: 10px 10px 2px 10px;
-  max-width: 85%;
+  background: color-mix(in srgb, var(--praxis-accent) 13%, var(--vscode-editor-background));
+  border: 1px solid color-mix(in srgb, var(--praxis-accent) 28%, transparent);
+  border-radius: 14px 14px 4px 14px;
+  margin-top: 6px !important;
+  max-width: min(85%, 680px);
   overflow-wrap: anywhere;
-  padding: 8px 12px;
+  padding: 8px 14px;
   white-space: pre-wrap;
 }
 
-/* The rewind button under a prompt belongs to that bubble, so it hugs the right edge too. */
+/* The rewind button under a prompt belongs to that bubble: quiet until the bubble is hovered or it has focus. */
 #output > button[data-turn] {
   align-self: flex-end;
+  background: transparent;
+  color: var(--praxis-muted);
+  font-size: 0.82em;
+  margin-top: -6px;
+  opacity: 0;
+  padding: 0 6px;
+  transition: opacity 0.15s;
 }
 
+#output > .user:hover + button[data-turn],
+#output > button[data-turn]:hover,
+#output > button[data-turn]:focus-visible {
+  opacity: 1;
+}
+
+#output > button[data-turn]:hover {
+  background: var(--praxis-hover);
+  color: var(--vscode-foreground);
+}
+
+/* The agent's replies run full width under an accent rule. */
 .message {
   border-left: 2px solid var(--praxis-accent);
   overflow-wrap: anywhere;
-  padding: 2px 0 2px 12px;
+  padding: 0 0 0 14px;
+}
+
+.message > :first-child {
+  margin-top: 0;
+}
+
+.message > :last-child {
+  margin-bottom: 0;
+}
+
+.message p,
+.message ul,
+.message ol {
+  margin: 0.45em 0;
+}
+
+.message ul,
+.message ol {
+  padding-left: 1.4em;
+}
+
+.message li + li {
+  margin-top: 0.15em;
+}
+
+.message h1,
+.message h2,
+.message h3,
+.message h4 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0.9em 0 0.35em;
+}
+
+.message h1 { font-size: 1.35em; }
+.message h2 { font-size: 1.2em; }
+.message h3 { font-size: 1.06em; }
+.message h4 { font-size: 1em; }
+
+.message hr {
+  border: 0;
+  border-top: 1px solid var(--praxis-border);
+  margin: 1em 0;
 }
 
 .message a {
   color: var(--vscode-textLink-foreground);
+  text-decoration: none;
 }
 
 .message a:hover {
   color: var(--vscode-textLink-activeForeground);
+  text-decoration: underline;
+}
+
+.message code {
+  background: var(--vscode-textPreformat-background, var(--praxis-subtle));
+  border-radius: 4px;
+  font-family: var(--praxis-mono);
+  font-size: 0.92em;
+  padding: 0.1em 0.35em;
 }
 
 .message pre,
 .tool pre {
-  background: var(--vscode-textCodeBlock-background);
-  border-radius: 4px;
-  font-family: var(--vscode-editor-font-family);
+  background: var(--vscode-textCodeBlock-background, var(--praxis-subtle));
+  border: 1px solid var(--praxis-border);
+  border-radius: 8px;
+  font-family: var(--praxis-mono);
   font-size: var(--vscode-editor-font-size);
+  line-height: 1.5;
   overflow-x: auto;
-  padding: 8px 10px;
+  padding: 10px 12px;
 }
 
+.message pre code {
+  background: none;
+  border-radius: 0;
+  font-size: inherit;
+  padding: 0;
+}
+
+.message blockquote {
+  background: var(--vscode-textBlockQuote-background, var(--praxis-subtle));
+  border-left: 3px solid var(--vscode-textBlockQuote-border, var(--praxis-border));
+  border-radius: 0 6px 6px 0;
+  margin: 0.6em 0;
+  padding: 6px 12px;
+}
+
+.message blockquote > * {
+  margin: 0;
+}
+
+/* Tables keep square inner borders but get a rounded frame. */
 .message table {
-  border-collapse: collapse;
-  margin: 0.5em 0;
+  border: 1px solid var(--praxis-border);
+  border-collapse: separate;
+  border-radius: 8px;
+  border-spacing: 0;
+  margin: 0.6em 0;
+  overflow: hidden;
 }
 
 .message th,
 .message td {
-  border: 1px solid var(--vscode-panel-border);
-  padding: 4px 8px;
+  padding: 5px 10px;
   text-align: left;
 }
 
+.message td {
+  border-top: 1px solid var(--praxis-border);
+}
+
+.message th + th,
+.message td + td {
+  border-left: 1px solid var(--praxis-border);
+}
+
 .message th {
-  background: var(--vscode-textCodeBlock-background);
+  background: var(--praxis-subtle);
+  font-weight: 600;
 }
 
-.message code {
-  font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size);
-}
-
+/* Session events ("ready", "Turn ended") read as a quiet divider between turns. */
 .notice {
-  color: var(--vscode-descriptionForeground);
-  font-size: 0.9em;
-  padding: 0 4px;
+  align-items: center;
+  color: var(--praxis-muted);
+  display: flex;
+  font-size: 0.85em;
+  gap: 10px;
+  overflow-wrap: anywhere;
 }
 
-/* Tool call: one row with status and title; output opens on demand. */
+.notice::before,
+.notice::after {
+  background: var(--praxis-border);
+  content: "";
+  flex: 1 1 24px;
+  height: 1px;
+  opacity: 0.7;
+}
+
+/* ---------- Tool calls: a compact card per call; output opens on demand ---------- */
+
+.tool {
+  background: color-mix(in srgb, var(--vscode-editorWidget-background) 55%, transparent);
+  border: 1px solid var(--praxis-border);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+/* Consecutive calls stack tighter than messages. */
+#output > .tool + .tool,
+#output > .tool-actions + .tool {
+  margin-top: -4px;
+}
+
+.tool:has(> summary[data-status="failed"]) {
+  border-color: color-mix(in srgb, var(--praxis-error) 55%, var(--praxis-border));
+}
+
 .tool summary {
-  border-radius: 4px;
-  color: var(--vscode-descriptionForeground);
+  align-items: center;
+  border-radius: 7px;
+  color: var(--praxis-muted);
   cursor: pointer;
   display: flex;
-  font-size: 0.9em;
-  gap: 6px;
+  font-size: 0.92em;
+  gap: 8px;
   list-style: none;
-  padding: 3px 6px;
+  min-width: 0;
+  padding: 5px 10px;
+  user-select: none;
 }
 
 .tool summary::-webkit-details-marker {
   display: none;
 }
 
-.tool summary::before {
-  content: "\203A";
-  display: inline-block;
-  transition: transform 0.1s;
-  width: 0.6em;
+/* Chevron at the end of the row, turned down while open. */
+.tool summary::after {
+  border-bottom: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  content: "";
+  flex: none;
+  height: 5px;
+  margin-left: 2px;
+  opacity: 0.7;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  width: 5px;
 }
 
-.tool[open] summary::before {
-  transform: rotate(90deg);
+.tool[open] > summary::after {
+  transform: rotate(45deg);
 }
 
 .tool summary:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--praxis-hover);
 }
 
-.tool summary[data-status="completed"] {
-  color: var(--vscode-testing-iconPassed);
+.tool[open] > summary {
+  border-bottom: 1px solid var(--praxis-border);
+  border-radius: 7px 7px 0 0;
 }
 
-.tool summary[data-status="failed"] {
-  color: var(--vscode-errorForeground);
+/* Status icon: a spinner while running, a tick or a cross once done. */
+.tool-status {
+  align-items: center;
+  display: inline-flex;
+  flex: none;
+  font-size: 0.95em;
+  font-weight: 700;
+  height: 14px;
+  justify-content: center;
+  width: 14px;
+}
+
+summary[data-status="pending"] > .tool-status,
+summary[data-status="in_progress"] > .tool-status {
+  animation: praxis-spin 0.8s linear infinite;
+  border: 2px solid color-mix(in srgb, var(--praxis-accent) 30%, transparent);
+  border-radius: 50%;
+  border-top-color: var(--praxis-accent);
+  box-sizing: border-box;
+}
+
+summary[data-status="completed"] > .tool-status::before {
+  color: var(--praxis-ok);
+  content: "\2713";
+}
+
+summary[data-status="failed"] > .tool-status::before {
+  color: var(--praxis-error);
+  content: "\2715";
+}
+
+@keyframes praxis-spin {
+  to { transform: rotate(360deg); }
+}
+
+.tool-name {
+  color: var(--vscode-foreground);
+  flex: none;
+  font-weight: 600;
+}
+
+.tool-arg {
+  flex: 0 1 auto;
+  font-family: var(--praxis-mono);
+  font-size: 0.95em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-meta {
+  flex: none;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  opacity: 0.85;
+}
+
+summary[data-status="failed"] .tool-meta {
+  color: var(--praxis-error);
 }
 
 .tool pre {
-  margin: 4px 0 0 14px;
-  max-height: 240px;
-  white-space: pre-wrap;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  margin: 0;
+  max-height: 280px;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* Lines are block spans (set_output); an empty one still takes a line's height. */
 .tool pre > span {
   display: block;
   min-height: 1lh;
+}
+
+/* A subagent's calls nest inside its card. */
+.tool .tool {
+  margin: 6px 8px;
+}
+
+.tool .tool + .tool {
+  margin-top: -2px;
+}
+
+/* A subagent's changed files: one chip-like button per file. */
+.tool > div[role="group"]:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px 0;
+}
+
+.tool > div[role="group"] > button {
+  font-family: var(--praxis-mono);
+  font-size: 0.85em;
+  padding: 1px 8px;
+}
+
+/* Open diff, Revert file and Stop sit in a strip under their card. */
+.tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px !important;
+  padding-left: 2px;
+}
+
+.tool .tool-actions {
+  margin: -2px 8px 6px !important;
+}
+
+.tool-actions:empty {
+  display: none;
+}
+
+button.action {
+  background: transparent;
+  border: 1px solid var(--praxis-border);
+  border-radius: 6px;
+  color: var(--vscode-foreground);
+  font-size: 0.85em;
+  padding: 1px 9px;
+}
+
+button.action:hover:not(:disabled) {
+  background: var(--praxis-hover);
+}
+
+button.action.danger {
+  color: var(--praxis-error);
 }
 
 /* Edit and Write output: added and removed lines take the theme's diff colours. */
@@ -196,65 +496,88 @@ main {
 
 .tool .diff-hunk,
 .diff-popup .diff-hunk {
-  color: var(--vscode-descriptionForeground);
+  color: var(--praxis-muted);
 }
 
-/* Permission request: an inline card with the first option as the primary action. */
+/* ---------- Permission request: a card that waits for you; the first option is primary ---------- */
+
 .permission {
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-focusBorder);
-  border-radius: 6px;
+  background: color-mix(in srgb, var(--praxis-warning) 7%, var(--vscode-editor-background));
+  border: 1px solid color-mix(in srgb, var(--praxis-warning) 55%, transparent);
+  border-radius: 10px;
   margin: 0;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px 14px 12px;
 }
 
+/* Floated, so the legend sits inside the card instead of cutting its border. */
 .permission legend {
+  align-items: center;
+  display: flex;
+  float: left;
   font-weight: 600;
-  padding: 0 4px;
+  gap: 8px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+  padding: 0;
+  width: 100%;
 }
 
-/* Quiet lines above the composer: model and state, then host RAM and VRAM. */
-.status-bar,
-.resources {
-  color: var(--vscode-descriptionForeground);
-  font-size: 0.9em;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Fixed lines: as the log grows, flex would otherwise squash them out of sight. */
-  flex-shrink: 0;
+.permission legend::before {
+  animation: praxis-pulse 1.6s ease-in-out infinite;
+  background: var(--praxis-warning);
+  border-radius: 50%;
+  content: "";
+  flex: none;
+  height: 8px;
+  width: 8px;
 }
 
-.status-bar {
-  border-top: 1px solid var(--vscode-panel-border);
-  margin: 8px 0 0;
-  padding-top: 4px;
+.permission legend + button {
+  clear: left;
 }
 
-.resources {
-  margin-top: 6px;
+.permission button {
+  margin: 0 6px 0 0;
 }
 
-/* Composer: textarea and actions in one bordered box. */
+.permission button:last-of-type:not(:first-of-type) {
+  background: transparent;
+  border-color: var(--praxis-border);
+}
+
+@keyframes praxis-pulse {
+  50% { opacity: 0.35; }
+}
+
+/* ---------- Composer ---------- */
+
 #prompt-form {
   background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  border-radius: 8px;
+  border: 1px solid var(--vscode-input-border, var(--praxis-border));
+  border-radius: 12px;
+  box-shadow: 0 2px 10px -4px var(--vscode-widget-shadow, transparent);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  flex-shrink: 0;
+  gap: 8px;
+  margin: 6px auto 0;
+  max-width: var(--praxis-column);
+  padding: 10px 10px 8px;
+  position: relative;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  width: 100%;
 }
 
 #prompt-form:focus-within {
   border-color: var(--vscode-focusBorder);
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder), 0 2px 12px -4px var(--vscode-widget-shadow, transparent);
 }
 
-body.dragging {
-  outline: 2px dashed var(--vscode-focusBorder);
-  outline-offset: -4px;
+body.dragging #prompt-form {
+  border-color: var(--vscode-focusBorder);
+  border-style: dashed;
 }
 
 #prompt {
@@ -263,8 +586,9 @@ body.dragging {
   box-sizing: border-box;
   color: var(--vscode-input-foreground);
   font: inherit;
+  line-height: 1.5;
   max-height: 40vh;
-  min-height: 2.5em;
+  min-height: 2.6em;
   outline: none;
   padding: 2px 4px;
   resize: none;
@@ -275,22 +599,33 @@ body.dragging {
   color: var(--vscode-input-placeholderForeground);
 }
 
-/* Shown while a prompt starts with `/` (view::suggestions); `hidden` keeps it out of layout.
+/* The command list floats above the composer, so opening it never pushes the transcript.
    The doc panel sits beside the list, not inside it, so the list's overflow scroll never clips it. */
 .command-menu {
-  align-items: flex-start;
+  align-items: flex-end;
+  bottom: calc(100% + 6px);
   display: flex;
   gap: 6px;
+  left: 0;
+  position: absolute;
+  right: 0;
+  z-index: 15;
+}
+
+.commands,
+.command-doc {
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--praxis-border);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px -6px var(--vscode-widget-shadow, transparent);
 }
 
 .commands {
-  border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border));
-  background: var(--vscode-editorWidget-background);
   flex: 1 1 0;
-  max-height: 220px;
+  max-height: 260px;
   min-width: 0;
   overflow-y: auto;
-  margin-bottom: 6px;
+  padding: 4px;
 }
 
 .commands[hidden],
@@ -299,27 +634,28 @@ body.dragging {
 }
 
 .command-doc {
-  border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border));
-  background: var(--vscode-editorWidget-background);
-  color: var(--vscode-descriptionForeground);
+  color: var(--praxis-muted);
   flex: 0 1 240px;
-  margin-bottom: 6px;
   overflow-wrap: anywhere;
-  padding: 4px 8px;
+  padding: 8px 10px;
 }
 
 .command-source {
-  color: var(--vscode-descriptionForeground);
-  font-size: 0.9em;
-  padding: 4px 8px 0;
+  color: var(--praxis-muted);
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 6px 8px 2px;
+  text-transform: uppercase;
 }
 
 .command {
   background: transparent;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
   color: var(--vscode-foreground);
   display: block;
+  font-family: var(--praxis-mono);
   padding: 4px 8px;
   text-align: left;
   width: 100%;
@@ -344,31 +680,68 @@ body.dragging {
 
 .chip {
   align-items: center;
-  background: var(--vscode-badge-background);
-  border-radius: 10px;
-  color: var(--vscode-badge-foreground);
+  background: var(--praxis-subtle);
+  border: 1px solid var(--praxis-border);
+  border-radius: 999px;
+  color: var(--vscode-foreground);
   display: inline-flex;
-  gap: 4px;
-  padding: 1px 4px 1px 8px;
+  font-size: 0.88em;
+  gap: 2px;
+  max-width: 220px;
+  padding: 0 2px 0 9px;
 }
 
-.chip.failed {
-  opacity: 0.5;
+.chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chip button {
   background: transparent;
-  color: inherit;
-  padding: 0 4px;
+  border-radius: 50%;
+  color: var(--praxis-muted);
+  line-height: 1;
+  padding: 2px 5px;
+}
+
+.chip button:hover {
+  background: var(--praxis-hover);
+  color: var(--vscode-foreground);
+}
+
+/* MCP chips: a status dot, green when connected and red when the server failed. */
+#mcp-chips .chip {
+  color: var(--praxis-muted);
+  gap: 5px;
+  padding: 0 8px;
+}
+
+#mcp-chips .chip::before {
+  background: var(--praxis-ok);
+  border-radius: 50%;
+  content: "";
+  flex: none;
+  height: 6px;
+  width: 6px;
+}
+
+#mcp-chips .chip.failed::before {
+  background: var(--praxis-error);
+}
+
+#mcp-chips .chip.failed {
+  border-color: color-mix(in srgb, var(--praxis-error) 45%, var(--praxis-border));
 }
 
 .toggle {
   align-items: center;
-  color: var(--vscode-descriptionForeground);
+  color: var(--praxis-muted);
   cursor: help;
   display: inline-flex;
-  font-size: 0.9em;
-  gap: 4px;
+  font-size: 0.88em;
+  gap: 5px;
+  margin-left: 2px;
 }
 
 /* The native checkbox ignores the theme; draw it with VS Code's checkbox colours. */
@@ -376,7 +749,7 @@ body.dragging {
   appearance: none;
   background: var(--vscode-checkbox-background);
   border: 1px solid var(--vscode-checkbox-border);
-  border-radius: 3px;
+  border-radius: 4px;
   cursor: pointer;
   display: inline-grid;
   height: 14px;
@@ -385,8 +758,13 @@ body.dragging {
   width: 14px;
 }
 
+.toggle input[type="checkbox"]:checked {
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-background);
+}
+
 .toggle input[type="checkbox"]:checked::after {
-  color: var(--vscode-checkbox-foreground);
+  color: var(--vscode-button-foreground);
   content: "\2713";
   font-size: 11px;
   line-height: 1;
@@ -405,36 +783,90 @@ body.dragging {
   justify-content: space-between;
 }
 
+/* Anchors the settings popover. */
 .model-bar {
-  display: flex;
   align-items: center;
-  gap: 6px;
-}
-
-.model-bar select {
-  background: var(--vscode-dropdown-background);
-  border: 1px solid var(--vscode-dropdown-border);
-  color: var(--vscode-dropdown-foreground);
-  max-width: 100%;
-}
-
-/* Anchored to the model bar; hidden with the `hidden` attribute, so display is set only while open. */
-.model-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
   position: relative;
+}
+
+/* Pickers read as quiet pills until hovered. */
+select.pill {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.9em;
+  max-width: 220px;
+  padding: 2px 4px;
+}
+
+select.pill:hover:not(:disabled) {
+  background: var(--praxis-hover);
+  border-color: var(--praxis-border);
+}
+
+select.pill:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+select.pill:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+select.pill option {
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+}
+
+button.icon {
+  background: transparent;
+  border-radius: 6px;
+  color: var(--praxis-muted);
+  font-size: 1.05em;
+  line-height: 1;
+  padding: 4px 6px;
+}
+
+button.icon:hover:not(:disabled) {
+  background: var(--praxis-hover);
+  color: var(--vscode-foreground);
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px dashed var(--praxis-border);
+  border-radius: 999px;
+  color: var(--praxis-muted);
+  font-size: 0.88em;
+  padding: 0 9px;
+}
+
+button.ghost:hover {
+  background: var(--praxis-hover);
+  color: var(--vscode-foreground);
 }
 
 .profile-popover:not([hidden]) {
   background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
-  bottom: 100%;
-  box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+  border: 1px solid var(--praxis-border);
+  border-radius: 10px;
+  bottom: calc(100% + 10px);
+  box-shadow: 0 6px 20px -6px var(--vscode-widget-shadow, transparent);
   display: flex;
   flex-direction: column;
   gap: 8px;
   left: 0;
-  margin-bottom: 6px;
-  max-width: calc(100vw - 32px);
-  padding: 10px;
+  max-height: 60vh;
+  max-width: calc(100vw - 48px);
+  overflow-y: auto;
+  padding: 12px;
   position: absolute;
   width: 300px;
   z-index: 10;
@@ -447,14 +879,21 @@ body.dragging {
 
 .profile-row input {
   background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border: 1px solid var(--vscode-input-border, var(--praxis-border));
+  border-radius: 4px;
   color: var(--vscode-input-foreground);
+  padding: 3px 6px;
+}
+
+.profile-row input:focus {
+  border-color: var(--vscode-focusBorder);
+  outline: none;
 }
 
 .profile-source,
 .profile-hint {
-  color: var(--vscode-descriptionForeground);
-  font-size: 0.9em;
+  color: var(--praxis-muted);
+  font-size: 0.88em;
   margin: 0;
 }
 
@@ -463,10 +902,206 @@ body.dragging {
 }
 
 .composer-actions {
+  align-items: center;
   display: flex;
   gap: 6px;
   margin-left: auto;
 }
+
+button.send {
+  font-weight: 600;
+  padding: 4px 16px;
+}
+
+/* Stop shows only while a turn runs. */
+button.stop:disabled {
+  display: none;
+}
+
+button.stop {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--praxis-error) 60%, transparent);
+  color: var(--praxis-error);
+}
+
+button.stop:hover {
+  background: color-mix(in srgb, var(--praxis-error) 12%, transparent);
+}
+
+/* Queued prompts: small rows above the input, each removable. */
+.queue {
+  border-bottom: 1px solid var(--praxis-border);
+  padding-bottom: 6px;
+}
+
+.queue[hidden] {
+  display: none;
+}
+
+.queue-status {
+  color: var(--praxis-warning);
+  font-size: 0.88em;
+  margin: 0 0 4px;
+}
+
+.queue ol {
+  counter-reset: queued;
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.queue li {
+  align-items: center;
+  background: var(--praxis-subtle);
+  border-radius: 6px;
+  counter-increment: queued;
+  display: flex;
+  gap: 8px;
+  padding: 2px 4px 2px 8px;
+}
+
+.queue li::before {
+  color: var(--praxis-muted);
+  content: counter(queued);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue li span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue li button {
+  background: transparent;
+  color: var(--praxis-muted);
+  font-size: 0.85em;
+  padding: 0 6px;
+}
+
+.queue li button:hover {
+  background: var(--praxis-hover);
+  color: var(--vscode-foreground);
+}
+
+/* ---------- Footer: agent state, context use, host RAM and VRAM ---------- */
+
+.panel-footer {
+  align-items: center;
+  box-sizing: border-box;
+  color: var(--praxis-muted);
+  display: flex;
+  /* Fixed line: as the log grows, flex would otherwise squash it out of sight. */
+  flex-shrink: 0;
+  font-size: 0.85em;
+  gap: 10px;
+  margin: 0 auto;
+  max-width: var(--praxis-column);
+  min-width: 0;
+  padding: 6px 4px 0;
+  width: 100%;
+}
+
+.status-bar,
+.resources {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-bar {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The dot before the state: grey idle, a pulsing accent while working, amber when it needs you. */
+.status-bar::before {
+  background: var(--praxis-muted);
+  border-radius: 50%;
+  content: "";
+  flex: none;
+  height: 7px;
+  opacity: 0.6;
+  width: 7px;
+}
+
+.status-bar[data-phase="working"]::before {
+  animation: praxis-pulse 1.2s ease-in-out infinite;
+  background: var(--praxis-accent);
+  opacity: 1;
+}
+
+.status-bar[data-phase="waiting"]::before {
+  background: var(--praxis-warning);
+  opacity: 1;
+}
+
+.resources {
+  flex: 0 1 auto;
+}
+
+/* Context use: accent while there is room, amber past 70%, red past 90% (low/high on the element). */
+.context-meter {
+  appearance: none;
+  background: var(--praxis-subtle);
+  border: 0;
+  border-radius: 3px;
+  flex: 0 0 72px;
+  height: 5px;
+}
+
+.context-meter[hidden] {
+  display: none;
+}
+
+.context-meter::-webkit-meter-bar {
+  background: color-mix(in srgb, var(--vscode-foreground) 14%, transparent);
+  border: 0;
+  border-radius: 3px;
+  height: 5px;
+}
+
+.context-meter::-webkit-meter-optimum-value {
+  background: var(--praxis-accent);
+  border-radius: 3px;
+}
+
+.context-meter::-webkit-meter-suboptimum-value {
+  background: var(--praxis-warning);
+  border-radius: 3px;
+}
+
+.context-meter::-webkit-meter-even-less-good-value {
+  background: var(--praxis-error);
+  border-radius: 3px;
+}
+
+/* Narrow panels (a side bar): the resource line drops below the state instead of squeezing it. */
+@media (max-width: 480px) {
+  .panel-footer {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .resources {
+    flex-basis: 100%;
+  }
+
+  main {
+    padding: 0 8px 6px;
+  }
+}
+
+/* ---------- Busy indicator: a pac-man eats a row of dots while the turn runs ---------- */
 
 /* Registered so the mouth angle can animate; unregistered custom properties jump instead of easing. */
 @property --mouth {
@@ -475,13 +1110,14 @@ body.dragging {
   initial-value: 2deg;
 }
 
-/* Busy indicator: a pac-man eats a row of dots while the turn runs. order keeps it under the newest message. */
+/* order keeps it under the newest message. */
 .working {
   align-items: center;
-  color: var(--vscode-descriptionForeground);
+  color: var(--praxis-muted);
   display: flex;
   gap: 10px;
   order: 1;
+  padding-left: 16px;
 }
 
 .working-pac {
@@ -568,26 +1204,32 @@ body.dragging {
   94% { opacity: 0.4; }
 }
 
-/* Reduced motion: no animation, static dots and a static word. */
+/* Reduced motion: no animation, static dots, a static word, a still spinner and status dot. */
 @media (prefers-reduced-motion: reduce) {
   .working-man {
     display: none;
   }
 
   .working-dots i,
-  .working-word {
-    animation: none;
+  .working-word,
+  .tool-status,
+  .status-bar::before,
+  .permission legend::before {
+    animation: none !important;
   }
 }
+
+/* ---------- Buttons ---------- */
 
 button {
   background: var(--vscode-button-secondaryBackground);
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: 6px;
   color: var(--vscode-button-secondaryForeground);
   cursor: pointer;
   font: inherit;
   padding: 3px 12px;
+  transition: background-color 0.12s, color 0.12s, opacity 0.12s;
 }
 
 button:hover {
@@ -605,13 +1247,9 @@ button[type="submit"],
   color: var(--vscode-button-foreground);
 }
 
-button[type="submit"]:hover,
+button[type="submit"]:hover:not(:disabled),
 .permission button:first-of-type:hover {
   background: var(--vscode-button-hoverBackground);
-}
-
-.permission button {
-  margin: 6px 6px 0 0;
 }
 
 button:focus-visible,
@@ -620,53 +1258,37 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
-.queue {
-  margin-bottom: 6px;
-}
+/* ---------- Open diff: the call's diff in a popup over a dimmed chat ---------- */
 
-.queue ol {
-  margin: 4px 0;
-  padding-left: 20px;
-}
-
-.queue li {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-
-.queue li span {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Open diff: the call's diff in a popup over the chat, in the chat's own colours; the border is the messages' accent bar. */
 .diff-popup {
   background: var(--vscode-editor-background);
   border: 1px solid var(--praxis-accent);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+  border-radius: 10px;
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--vscode-editor-background) 55%, transparent),
+    0 12px 40px -8px var(--vscode-widget-shadow, transparent);
   color: var(--vscode-foreground);
   display: flex;
   flex-direction: column;
   inset: 16px;
+  overflow: hidden;
   position: fixed;
   z-index: 20;
 }
 
 .diff-popup-header {
   align-items: center;
-  border-bottom: 1px solid var(--praxis-accent);
+  border-bottom: 1px solid var(--praxis-border);
   display: flex;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 8px 10px 8px 14px;
 }
 
+/* First in the row, though the DOM puts Revert first. */
 .diff-popup-title {
-  color: var(--vscode-descriptionForeground);
+  color: var(--vscode-foreground);
   flex: 1;
+  font-family: var(--praxis-mono);
+  order: -1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -675,21 +1297,21 @@ summary:focus-visible {
 .diff-popup-close {
   background: transparent;
   color: var(--vscode-icon-foreground, var(--vscode-foreground));
-  padding: 2px 6px;
+  padding: 2px 7px;
 }
 
 .diff-popup-close:hover {
-  background: var(--vscode-toolbar-hoverBackground, var(--vscode-button-secondaryHoverBackground));
+  background: var(--praxis-hover);
 }
 
 .diff-popup pre {
-  background: var(--vscode-textCodeBlock-background);
-  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background, var(--praxis-subtle));
+  border-radius: 6px;
   color: var(--vscode-editor-foreground, var(--vscode-foreground));
   flex: 1;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--praxis-mono);
   font-size: var(--vscode-editor-font-size);
-  margin: 8px;
+  margin: 10px;
   overflow: auto;
   padding: 8px 10px;
   white-space: pre;

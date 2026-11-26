@@ -1107,6 +1107,8 @@ impl Ui {
         set_enabled(&self.stop, true)?;
         self.sync_pickers()?;
         self.update_working();
+        // A sent prompt shows as working at once, not when the agent's first message arrives.
+        self.render_status();
         Ok(())
     }
 
@@ -1281,6 +1283,17 @@ impl Ui {
         let line = view::status_line(&self.model.value(), &state, self.usage);
         if bar.text_content().as_deref() != Some(line.as_str()) {
             bar.set_text_content(Some(&line));
+        }
+        // Failures only leave the dot or meter as they were; the text above already says it all.
+        let _ = bar.set_attribute("data-phase", view::phase_tag(&self.phase));
+        if let Some(meter) = self.document.get_element_by_id("context-meter") {
+            let _ = match view::context_fill(self.usage) {
+                Some((fill, label)) => meter
+                    .set_attribute("value", &format!("{fill:.3}"))
+                    .and_then(|()| meter.set_attribute("title", &label))
+                    .and_then(|()| meter.remove_attribute("hidden")),
+                None => meter.set_attribute("hidden", ""),
+            };
         }
     }
 
