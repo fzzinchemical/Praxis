@@ -26,6 +26,8 @@ const PROMPT: &str = "Say hi";
 const REPLY: &str = "Hello from the fake model";
 /// The turn that keeps running after its chat panel is closed.
 const BACKGROUND_REPLY: &str = "Finished while you were away";
+/// The turn that is still running when its session is reopened from the Sessions view.
+const REATTACH_REPLY: &str = "Streamed into the reopened tab";
 /// Our UI document: VS Code nests the webview's content in the host frame's `active-frame`.
 pub(crate) const FRAME: &str =
     "(document.getElementById('active-frame')?.contentDocument ?? document)";
@@ -160,7 +162,17 @@ async fn drive(
     let mut stale = vec![webview.clone()];
     if let Some(server) = server {
         let fresh = background_chat(port, &mut workbench, &mut ui, &webview, server).await?;
-        stale.push(fresh);
+        stale.push(fresh.clone());
+        let reattached = reattach_chat(
+            port,
+            &mut workbench,
+            &mut Cdp::connect(&fresh).await?,
+            &fresh,
+            server,
+            Duration::from_secs(8),
+        )
+        .await?;
+        stale.push(reattached);
     }
     // An extension host restart kills the agent; the panel must come back wired to a new one.
     eprintln!("vscode-smoke: restarting the extension host");
@@ -208,8 +220,157 @@ async fn background_chat(
     .await?;
     wait_for_text(workbench, "finished a chat in the background", 40).await?;
     eprintln!("vscode-smoke: clicking Open chat on the finished notification");
-    click_text(workbench, "Open chat").await?;
+    click_text(workbench, "Open chat", 10).await?;
     chat_showing(port, BACKGROUND_REPLY, &[closed.to_owned()]).await
+}
+
+/// Submits a prompt in the chat, closes it while the turn runs, then reopens the session from the
+/// Sessions sidebar. The new tab must show the running turn before the delayed reply arrives, and
+/// then receive that reply. Returns the reattached chat's webview url.
+async fn reattach_chat(
+    port: u16,
+    workbench: &mut Cdp,
+    ui: &mut Cdp,
+    closed: &str,
+    server: &MockServer,
+    within: Duration,
+) -> Result<String> {
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(sse(REATTACH_REPLY), "text/event-stream")
+                .set_delay(Duration::from_secs(12)),
+        )
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+    eprintln!("vscode-smoke: submitting a turn, then closing the chat to reattach it");
+    ui.eval(&format!(
+        "(() => {{ {FRAME}.getElementById('prompt').value = {}; {FRAME}.getElementById('prompt-form').requestSubmit(); }})()",
+        json!("Reattach to me")
+    ))
+    .await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    run_command(workbench, "View: Close Editor").await?;
+    run_command(workbench, "Focus on Sessions View").await?;
+    wait_for_text(workbench, "Running", 10).await?;
+    eprintln!("vscode-smoke: reopening the running session from the Sessions view");
+    click_running_row(workbench).await?;
+    let reattached = match reattached_chat(port, closed, within).await {
+        Ok(url) => url,
+        Err(_) => {
+            // A single click did not open it: focus the row and press Enter.
+            eprintln!("vscode-smoke: click did not open the session, pressing Enter on the row");
+            workbench
+                .eval(&running_row_script("el.focus(); return true;"))
+                .await?;
+            press_enter(workbench).await?;
+            reattached_chat(port, closed, within).await?
+        }
+    };
+    eprintln!("vscode-smoke: reattached tab shows the running turn, waiting for its reply");
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut tab = Cdp::connect(&reattached).await?;
+        let shown = tab
+            .eval(&format!(
+                "{FRAME}.getElementById('output')?.textContent ?? ''"
+            ))
+            .await?;
+        if shown
+            .as_str()
+            .is_some_and(|body| body.contains(REATTACH_REPLY))
+        {
+            return Ok(reattached);
+        }
+        if Instant::now() >= until {
+            bail!("the reattached tab never received {REATTACH_REPLY:?}");
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// JS that finds the innermost Sessions row whose text includes "Running" and runs `action` on it.
+fn running_row_script(action: &str) -> String {
+    format!(
+        "(() => {{ const el = [...document.querySelectorAll('[role=\"treeitem\"]')].filter(e => e.innerText.includes('Running')).pop(); if (!el) return false; {action} }})()"
+    )
+}
+
+/// Clicks the Sessions row that shows "Running", retrying until it exists.
+async fn click_running_row(workbench: &mut Cdp) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(10);
+    let script = running_row_script("el.click(); return true;");
+    loop {
+        if workbench.eval(&script).await?.as_bool() == Some(true) {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            bail!("no Running row in the Sessions view");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Presses Enter in the focused workbench element.
+async fn press_enter(workbench: &mut Cdp) -> Result<()> {
+    workbench
+        .key(
+            "keyDown",
+            json!({"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}),
+        )
+        .await?;
+    workbench
+        .key(
+            "keyUp",
+            json!({"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}),
+        )
+        .await
+}
+
+/// Waits up to 8 s for a new chat whose transcript shows "Reattach to me". The first sighting must
+/// not show the reply yet, which proves it is the live reattached tab and not a reloaded finished one.
+async fn reattached_chat(port: u16, closed: &str, within: Duration) -> Result<String> {
+    let until = Instant::now() + within;
+    while Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let Ok(Ok(list)) =
+            tokio::time::timeout(Duration::from_secs(5), http_json(port, "/json/list")).await
+        else {
+            continue;
+        };
+        let urls = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| is_webview(t))
+            .filter_map(|t| t["webSocketDebuggerUrl"].as_str());
+        for url in urls.filter(|url| *url != closed) {
+            let Ok(mut tab) = Cdp::connect(url).await else {
+                continue;
+            };
+            let Ok(shown) = tab
+                .eval(&format!(
+                    "{FRAME}.getElementById('output')?.textContent ?? ''"
+                ))
+                .await
+            else {
+                continue;
+            };
+            let Some(body) = shown.as_str() else {
+                continue;
+            };
+            if body.contains("Reattach to me") {
+                if body.contains(REATTACH_REPLY) {
+                    bail!("the reopened tab showed the finished reply, not the running turn");
+                }
+                return Ok(url.to_owned());
+            }
+        }
+    }
+    bail!("no reopened tab showed the running turn within {within:?}")
 }
 
 /// Polls the workbench's visible text until it contains `text`.
@@ -228,8 +389,8 @@ async fn wait_for_text(workbench: &mut Cdp, text: &str, seconds: u64) -> Result<
 }
 
 /// Clicks the first button-like element whose whole text is `text`, retrying until one exists.
-async fn click_text(workbench: &mut Cdp, text: &str) -> Result<()> {
-    let until = Instant::now() + Duration::from_secs(10);
+async fn click_text(workbench: &mut Cdp, text: &str, seconds: u64) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(seconds);
     let script = format!(
         "(() => {{ const el = [...document.querySelectorAll('a, button, [role=button]')].find(e => e.innerText.trim() === {}); if (!el) return false; el.click(); return true; }})()",
         json!(text)
@@ -650,6 +811,162 @@ mod tests {
         assert!(cdp.eval("boom").await.is_err());
         assert!(cdp.eval("fail").await.is_err());
         cdp.key("keyDown", json!({})).await.unwrap();
+    }
+
+    /// Answers one CDP request; the fake DevTools below calls it for every request.
+    type Answer = std::sync::Arc<dyn Fn(&Value) -> Value + Send + Sync>;
+
+    /// A DevTools stand-in listing a workbench and one chat webview, both on the same socket.
+    /// Every CDP call is answered by `answer`. Returns the HTTP port and the webview's socket url.
+    async fn fake_tabs(answer: Answer) -> (u16, String) {
+        let ws = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_url = format!("ws://{}", ws.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = ws.accept().await {
+                let answer = answer.clone();
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let request = serde_json::from_str::<Value>(&text).unwrap();
+                        let value = answer(&request);
+                        let reply =
+                            json!({"id": request["id"], "result": {"result": {"value": value}}});
+                        ws.send(Message::text(reply.to_string())).await.unwrap();
+                    }
+                });
+            }
+        });
+        let list = json!([
+            {"type": "page", "url": "vscode-file://w", "webSocketDebuggerUrl": ws_url},
+            {"type": "iframe", "title": "Praxis", "url": "", "webSocketDebuggerUrl": ws_url},
+        ])
+        .to_string();
+        let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = http.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = http.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", list.len());
+                let _ = socket.write_all(format!("{head}{list}").as_bytes()).await;
+            }
+        });
+        (port, ws_url)
+    }
+
+    fn expression(request: &Value) -> &str {
+        request["params"]["expression"].as_str().unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn background_step_closes_the_chat_and_opens_the_finished_one() {
+        let answer: Answer = std::sync::Arc::new(|request| {
+            let text = expression(request);
+            if text.contains("querySelectorAll('a, button") {
+                json!(true)
+            } else if text.contains("document.body.innerText") {
+                json!(
+                    "keeps working on this chat in the background\nfinished a chat in the background"
+                )
+            } else if text.contains("getElementById('output')") {
+                json!(BACKGROUND_REPLY)
+            } else {
+                json!(null)
+            }
+        });
+        let (port, ws) = fake_tabs(answer).await;
+        let server = MockServer::start().await;
+        let mut workbench = Cdp::connect(&ws).await.unwrap();
+        let mut ui = Cdp::connect(&ws).await.unwrap();
+        let opened = background_chat(port, &mut workbench, &mut ui, "ws://closed", &server)
+            .await
+            .unwrap();
+        assert_eq!(opened, ws);
+    }
+
+    #[tokio::test]
+    async fn click_text_fails_when_no_such_button_appears() {
+        let answer: Answer = std::sync::Arc::new(|_| json!(false));
+        let (_, ws) = fake_tabs(answer).await;
+        let mut workbench = Cdp::connect(&ws).await.unwrap();
+        assert!(click_text(&mut workbench, "Open chat", 1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn wait_for_text_times_out_when_the_text_never_shows() {
+        let answer: Answer = std::sync::Arc::new(|_| json!("nothing here"));
+        let (_, ws) = fake_tabs(answer).await;
+        let mut workbench = Cdp::connect(&ws).await.unwrap();
+        assert!(wait_for_text(&mut workbench, "Running", 1).await.is_err());
+    }
+
+    /// The Sessions row and the reopened tab. With `enter_opens`, the row only opens on Enter.
+    fn reattach_answers(enter_opens: bool) -> Answer {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        let entered = std::sync::Arc::new(AtomicBool::new(!enter_opens));
+        let reads = std::sync::Arc::new(AtomicUsize::new(0));
+        std::sync::Arc::new(move |request| {
+            let params = &request["params"];
+            if params["key"] == "Enter" && params["type"] == "keyDown" {
+                entered.store(true, SeqCst);
+            }
+            let text = expression(request);
+            if text.contains("querySelectorAll('a, button") || text.contains("treeitem") {
+                json!(true)
+            } else if text.contains("document.body.innerText") {
+                json!("Running")
+            } else if text.contains("getElementById('output')") {
+                if !entered.load(SeqCst) {
+                    json!("")
+                } else if reads.fetch_add(1, SeqCst) == 0 {
+                    json!("Reattach to me")
+                } else {
+                    json!("Reattach to me\nStreamed into the reopened tab")
+                }
+            } else {
+                json!(null)
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn reattach_step_streams_the_reply_into_the_reopened_tab() {
+        let (port, ws) = fake_tabs(reattach_answers(false)).await;
+        let server = MockServer::start().await;
+        let mut workbench = Cdp::connect(&ws).await.unwrap();
+        let mut ui = Cdp::connect(&ws).await.unwrap();
+        let within = Duration::from_secs(8);
+        let reopened = reattach_chat(
+            port,
+            &mut workbench,
+            &mut ui,
+            "ws://closed",
+            &server,
+            within,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened, ws);
+    }
+
+    #[tokio::test]
+    async fn reattach_step_presses_enter_when_the_click_does_not_open_the_row() {
+        let (port, ws) = fake_tabs(reattach_answers(true)).await;
+        let server = MockServer::start().await;
+        let mut workbench = Cdp::connect(&ws).await.unwrap();
+        let mut ui = Cdp::connect(&ws).await.unwrap();
+        let within = Duration::from_secs(1);
+        let reopened = reattach_chat(
+            port,
+            &mut workbench,
+            &mut ui,
+            "ws://closed",
+            &server,
+            within,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened, ws);
     }
 
     /// A DevTools stand-in: `/json/list` names a workbench and our webview, and every CDP call
