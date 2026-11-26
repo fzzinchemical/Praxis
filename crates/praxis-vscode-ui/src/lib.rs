@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use view::{Phase, subagent_summary, tool_line};
+use view::{Phase, ToolSummary, subagent_parts, tool_summary};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
@@ -57,6 +57,8 @@ struct Tool {
     files: Option<Element>,
     /// The Stop button an `Agent` call shows while its subagent runs.
     stop: Option<Element>,
+    /// The strip of action buttons beside the collapsed block, made the first time one is needed.
+    actions: Option<Element>,
 }
 
 /// Sets a call's output as text, never HTML. For a Write or Edit call each diff line gets a class
@@ -86,10 +88,39 @@ fn append_lines(
     Ok(())
 }
 
+/// Appends a `<span class=…>` holding `text` to `parent`, set as text, never HTML.
+fn append_span(
+    document: &Document,
+    parent: &Element,
+    class: &str,
+    text: &str,
+) -> Result<(), JsValue> {
+    let span = document.create_element("span")?;
+    span.set_class_name(class);
+    span.set_text_content(Some(text));
+    parent.append_child(&span)?;
+    Ok(())
+}
+
+/// The block's action strip, inserted right after its collapsed block the first time a button needs
+/// it. Buttons sit beside the block, not inside it, where they would be hidden and unreachable.
+fn actions_strip(document: &Document, tool: &mut Tool) -> Result<Element, JsValue> {
+    if let Some(strip) = &tool.actions {
+        return Ok(strip.clone());
+    }
+    let strip = document.create_element("div")?;
+    strip.set_class_name("tool-actions");
+    if let Some(parent) = tool.details.parent_node() {
+        parent.insert_before(&strip, tool.details.next_sibling().as_ref())?;
+    }
+    tool.actions = Some(strip.clone());
+    Ok(strip)
+}
+
 /// Sets a block's summary as text, never HTML: titles and types come from the model.
 fn show_summary(tool: &Tool) -> Result<(), JsValue> {
-    let line = match &tool.kind {
-        Some(kind) => subagent_summary(
+    let parts: ToolSummary = match &tool.kind {
+        Some(kind) => subagent_parts(
             tool.name.unwrap_or("Subagent"),
             kind,
             tool.calls,
@@ -100,10 +131,37 @@ fn show_summary(tool: &Tool) -> Result<(), JsValue> {
             let duration = tool
                 .finished
                 .map(|end| ((end - tool.started).max(0.0)) as u64);
-            tool_line(&tool.title, tool.arg.as_deref(), &tool.status, duration)
+            tool_summary(&tool.title, tool.arg.as_deref(), &tool.status, duration)
         }
     };
-    tool.summary.set_text_content(Some(&line));
+    let document = tool
+        .summary
+        .owner_document()
+        .ok_or_else(|| JsValue::from_str("summary has no document"))?;
+    tool.summary.set_text_content(Some(""));
+    let status = document.create_element("span")?;
+    status.set_class_name("tool-status");
+    status.set_attribute("aria-hidden", "true")?;
+    tool.summary.append_child(&status)?;
+    append_span(&document, &tool.summary, "tool-name", &parts.name)?;
+    if let Some(arg) = &parts.arg {
+        append_span(&document, &tool.summary, "tool-arg", arg)?;
+    }
+    if let Some(meta) = &parts.meta {
+        append_span(&document, &tool.summary, "tool-meta", meta)?;
+    }
+    append_span(&document, &tool.summary, "visually-hidden", parts.state)?;
+    let full: Vec<&str> = [
+        Some(parts.name.as_str()),
+        parts.arg.as_deref(),
+        Some(parts.state),
+        parts.meta.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    tool.summary
+        .set_attribute("title", &full.join(" \u{b7} "))?;
     tool.summary.set_attribute("data-title", &tool.title)?;
     tool.summary.set_attribute("data-status", &tool.status)?;
     // Only a running subagent can be stopped.
@@ -1419,6 +1477,7 @@ impl Ui {
                 children: Vec::new(),
                 files: None,
                 stop: None,
+                actions: None,
             };
             self.tools.insert(id.clone(), tool);
         }
@@ -1438,12 +1497,12 @@ impl Ui {
         if tool.kind.is_some() && tool.stop.is_none() {
             let stop = self.document.create_element("button")?;
             stop.set_attribute("type", "button")?;
+            stop.set_attribute("class", "action danger")?;
             stop.set_attribute("data-stop-subagent", &id)?;
             stop.set_text_content(Some("Stop"));
             // Beside the collapsed block, like Open diff: inside it, the button is hidden and unreachable.
-            if let Some(parent) = tool.details.parent_node() {
-                parent.insert_before(&stop, tool.details.next_sibling().as_ref())?;
-            }
+            let strip = actions_strip(&self.document, tool)?;
+            strip.append_child(&stop)?;
             tool.stop = Some(stop);
         }
         if tool.kind.is_some() && tool.files.is_none() {
@@ -1459,18 +1518,18 @@ impl Ui {
                 // Beside the collapsed block, so it shows without opening the call.
                 let open_diff = self.document.create_element("button")?;
                 open_diff.set_attribute("type", "button")?;
+                open_diff.set_attribute("class", "action")?;
                 open_diff.set_attribute("data-open-change", file)?;
                 open_diff.set_attribute("data-open-call", &id)?;
                 open_diff.set_text_content(Some("Open diff"));
                 let revert = self.document.create_element("button")?;
                 revert.set_attribute("type", "button")?;
+                revert.set_attribute("class", "action")?;
                 revert.set_attribute("data-revert-file", file)?;
                 revert.set_text_content(Some("Revert file"));
-                if let Some(parent) = tool.details.parent_node() {
-                    let after = tool.details.next_sibling();
-                    parent.insert_before(&open_diff, after.as_ref())?;
-                    parent.insert_before(&revert, after.as_ref())?;
-                }
+                let strip = actions_strip(&self.document, tool)?;
+                strip.append_child(&open_diff)?;
+                strip.append_child(&revert)?;
             }
             tool.file = Some(file.to_owned());
         }

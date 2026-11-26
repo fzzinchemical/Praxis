@@ -75,36 +75,57 @@ pub fn subagent_name(index: usize) -> &'static str {
     SUBAGENT_NAMES[index % SUBAGENT_NAMES.len()]
 }
 
-/// The one-line summary of a subagent's `Agent` call block. The caller sets it as text, never HTML,
-/// since the type name comes from the model.
-/// `usage` is the subagent's (prompt tokens, context length), once it has reported them.
-pub fn subagent_summary(
+/// What a tool card shows: its name, key argument, token or duration meta, and state word.
+/// The caller sets each part as text, never HTML, since the names come from the model.
+#[derive(Debug, PartialEq)]
+pub struct ToolSummary {
+    pub name: String,
+    pub arg: Option<String>,
+    pub meta: Option<String>,
+    pub state: &'static str,
+}
+
+/// A tool call's card: its title, key argument, and duration once it has finished.
+pub fn tool_summary(
+    title: &str,
+    arg: Option<&str>,
+    status: &str,
+    duration_ms: Option<u64>,
+) -> ToolSummary {
+    ToolSummary {
+        name: title.to_owned(),
+        arg: arg.filter(|arg| !arg.is_empty()).map(str::to_owned),
+        meta: duration_ms.map(duration_label),
+        state: tool_state(status),
+    }
+}
+
+/// A subagent's `Agent` call card. `usage` is the subagent's (prompt tokens, context length),
+/// once it has reported them.
+pub fn subagent_parts(
     name: &str,
     kind: &str,
     calls: usize,
     status: &str,
     usage: Option<(u32, u32)>,
-) -> String {
+) -> ToolSummary {
     let state = match status {
         "pending" | "in_progress" => "running",
-        "failed" => "failed",
-        _ => "completed",
+        "failed" => "error",
+        _ => "ok",
     };
     let noun = if calls == 1 {
         "tool call"
     } else {
         "tool calls"
     };
-    let line = format!("{name} · {kind} · {calls} {noun} · {state}");
-    match usage {
-        Some((prompt, context)) => {
-            format!(
-                "{line} · {} / {} tokens",
-                tokens_k(prompt),
-                tokens_k(context)
-            )
-        }
-        None => line,
+    ToolSummary {
+        name: name.to_owned(),
+        arg: Some(format!("{kind} \u{b7} {calls} {noun}")),
+        meta: usage.map(|(prompt, context)| {
+            format!("{} / {} tokens", tokens_k(prompt), tokens_k(context))
+        }),
+        state,
     }
 }
 
@@ -141,15 +162,6 @@ pub fn duration_label(ms: u64) -> String {
     } else {
         format!("{:.1} s", ms as f64 / 1000.0)
     }
-}
-
-/// A tool card's one-line summary: title, key argument, status, and duration once it has finished.
-pub fn tool_line(title: &str, arg: Option<&str>, status: &str, duration_ms: Option<u64>) -> String {
-    let mut parts = vec![title.to_owned()];
-    parts.extend(arg.filter(|arg| !arg.is_empty()).map(str::to_owned));
-    parts.push(tool_state(status).to_owned());
-    parts.extend(duration_ms.map(duration_label));
-    parts.join(" \u{b7} ")
 }
 
 /// The class of a diff line in a Write or Edit result: `add`, `del`, `hunk`, or empty for context.
@@ -570,18 +582,28 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_summary_names_its_name_type_calls_and_status() {
+    fn a_subagent_card_names_its_name_type_calls_and_state() {
         assert_eq!(
-            subagent_summary("Blinky", "Explore", 6, "in_progress", None),
-            "Blinky · Explore · 6 tool calls · running"
+            subagent_parts("Blinky", "Explore", 6, "in_progress", None),
+            ToolSummary {
+                name: "Blinky".to_owned(),
+                arg: Some("Explore · 6 tool calls".to_owned()),
+                meta: None,
+                state: "running",
+            }
         );
         assert_eq!(
-            subagent_summary("Pinky", "general", 1, "completed", None),
-            "Pinky · general · 1 tool call · completed"
+            subagent_parts("Pinky", "general", 1, "completed", None),
+            ToolSummary {
+                name: "Pinky".to_owned(),
+                arg: Some("general · 1 tool call".to_owned()),
+                meta: None,
+                state: "ok",
+            }
         );
         assert_eq!(
-            subagent_summary("Inky", "general", 0, "failed", None),
-            "Inky · general · 0 tool calls · failed"
+            subagent_parts("Inky", "general", 0, "failed", None).state,
+            "error"
         );
     }
 
@@ -598,10 +620,10 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_summary_shows_its_prompt_size_against_the_context() {
+    fn a_subagent_card_shows_its_prompt_size_against_the_context_as_meta() {
         assert_eq!(
-            subagent_summary("Clyde", "general", 2, "in_progress", Some((12_000, 32_000))),
-            "Clyde · general · 2 tool calls · running · 12k / 32k tokens"
+            subagent_parts("Clyde", "general", 2, "in_progress", Some((12_000, 32_000))).meta,
+            Some("12k / 32k tokens".to_owned())
         );
     }
 
@@ -627,22 +649,42 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_card_names_its_argument_status_and_duration() {
+    fn a_tool_card_names_its_argument_state_and_duration() {
         assert_eq!(
-            tool_line("Edit", Some("/w/a.rs"), "in_progress", None),
-            "Edit \u{b7} /w/a.rs \u{b7} running"
+            tool_summary("Edit", Some("/w/a.rs"), "in_progress", None),
+            ToolSummary {
+                name: "Edit".to_owned(),
+                arg: Some("/w/a.rs".to_owned()),
+                meta: None,
+                state: "running",
+            }
         );
         assert_eq!(
-            tool_line("Bash", Some("cargo test"), "completed", Some(1_250)),
-            "Bash \u{b7} cargo test \u{b7} ok \u{b7} 1.2 s"
+            tool_summary("Bash", Some("cargo test"), "completed", Some(1_250)),
+            ToolSummary {
+                name: "Bash".to_owned(),
+                arg: Some("cargo test".to_owned()),
+                meta: Some("1.2 s".to_owned()),
+                state: "ok",
+            }
         );
         assert_eq!(
-            tool_line("Glob", None, "failed", Some(40)),
-            "Glob \u{b7} error \u{b7} 40 ms"
+            tool_summary("Glob", None, "failed", Some(40)),
+            ToolSummary {
+                name: "Glob".to_owned(),
+                arg: None,
+                meta: Some("40 ms".to_owned()),
+                state: "error",
+            }
         );
         assert_eq!(
-            tool_line("Read", Some(""), "weird", None),
-            "Read \u{b7} unknown"
+            tool_summary("Read", Some(""), "weird", None),
+            ToolSummary {
+                name: "Read".to_owned(),
+                arg: None,
+                meta: None,
+                state: "unknown",
+            }
         );
     }
 
