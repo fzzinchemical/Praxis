@@ -20,8 +20,9 @@ The ordered work list of **open** tasks and the source of truth for status; fini
 | **M10** | [Beta 1 feedback](tasks/DONE.md#m10-beta-1-feedback) | 13 | Fix what Beta 1 users hit first: chat history, fewer prompts, plugin commands, subagent activity. |
 | **M11** | [Beta 1.3.0: community requests](#m11-beta-130-community-requests) | 8 | Ship the most-wanted features of other agents that fit a local, single-GPU harness. |
 | **M13** | [Beta 1.4.0: harness fixes](tasks/DONE.md#m13-beta-140-harness-fixes-from-the-performance-notes) | 12 | Fix the harness faults behind the gap to OpenCode, proven by fake-server tests. |
+| **M15** | [Beta 2.4: modern panel and harness upgrades](#m15-beta-24-modern-panel-and-harness-upgrades) | 14 | A panel that looks native and modern, proven by screenshots, and the open TODO research turned into eval-gated tasks. |
 
-116 tasks in total. In the graphs, blue tasks are for agents, amber tasks with a heavy border need a person, and grey dashed links come from other milestones.
+130 tasks in total. In the graphs, blue tasks are for agents, amber tasks with a heavy border need a person, and grey dashed links come from other milestones.
 
 ---
 ## M2: Reliability on local models
@@ -454,4 +455,107 @@ flowchart LR
   - **Why:** `editors/vscode/package.json` contributes no `keybindings`, so Open Chat and New Session need the command palette, and the only way to cancel a turn is the webview's Stop button.
   - **Needs:** none.
   - **Done when:** `package.json` binds `praxis.open` and `praxis.newSession`, and adds a `praxis.cancel` command (with a `when` clause for an active chat) that cancels the running turn like Stop. The chosen keys clash with no default VS Code binding. "Open Chat" keeps opening a new chat each time (owner, 2026-11-18). A manual check is added to `editors/vscode/CHECKLIST.md`.
+
+## M15: Beta 2.4: modern panel and harness upgrades
+
+> Planned 2026-11-26 from a full audit: `TODO.md`, the open tasks above, the T14.8/T14.10 research and screenshots of the panel. UI work is checked with `cargo xtask vscode-smoke --shots <dir>` (T15.1); harness work is gated by targeted evals (`cargo xtask eval --tasks`).
+>
+> **Already done, so not planned again** (the matching `TODO.md` lines can be ticked): lazy memory index files (2.1.0); the RAM/VRAM line no longer shrinks (2.1.0, now in the T15.1 footer); deferred tool schemas (M4 indexed tool mode); capped tool output with the full text spooled to a file (`context/budget.rs`); constrained tool calls through `json_schema` (T2.12, `provider/chat.rs`); tokens per task in eval results (`prompt_tokens_sent`, `xtask/src/eval.rs`); MCP server `instructions` in the prompt (`mcp.rs`); the sidebar's MCP approval leftovers (T15.1 branch).
+
+```mermaid
+flowchart LR
+    T15_1["T15.1<br/>Modern panel + shots"]
+    T15_2["T15.2<br/>Per-call diffs"]
+    T15_3["T15.3<br/>Autoscroll fix"]
+    T15_4["T15.4<br/>Turn summary row"]
+    T15_5["T15.5<br/>Status bar + keys"]
+    T15_6["T15.6<br/>Shots as release check"]
+    T15_7["T15.7<br/>Prefix-cache audit"]
+    T15_8["T15.8<br/>Nudge on repeat"]
+    T15_9["T15.9<br/>Artifact-keeping compaction"]
+    T15_10["T15.10<br/>Worker brief + report"]
+    T15_11["T15.11<br/>MCP and plugin failures"]
+    T15_12["T15.12<br/>Research into RESEARCH.md"]
+    T15_13["T15.13<br/>Isolated self-check"]
+    T15_14["T15.14<br/>Planner/executor routing"]
+    T15_1 --> T15_3
+    T15_1 --> T15_4
+    T15_1 --> T15_6
+    T15_12 --> T15_8
+    T15_12 --> T15_9
+    T15_12 --> T15_10
+    T15_12 --> T15_13
+    T15_10 --> T15_14
+
+    classDef task fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:3px
+    class T15_1,T15_2,T15_3,T15_4,T15_5,T15_6,T15_7,T15_8,T15_9,T15_10,T15_12,T15_13 task
+    class T15_11,T15_14 human
+```
+
+- [x] **T15.1 Modern chat panel and screenshot harness** (§11)
+  - **Done (2026-11-26):** `vscode-smoke --shots <dir>` injects a showcase turn into the real webview and saves dark, light, diff-popup, command-menu, busy and 700px-wide screenshots. The panel got tool cards with status icons and an actions strip, a floating command menu, quiet picker pills, MCP status dots, an amber permission card, turn dividers, and a footer with a phase dot, a context meter and RAM/VRAM. Stop shows only during a turn; Rewind shows on hover or focus.
+
+- [ ] **T15.2 Per-call diffs and "Changes this turn"** (§11) · *Should*
+  - **Why:** `TODO.md`: diffs show the whole conversation's change, not each call's. `open_before_diff` diffs against the state before the agent's first change, while `_meta.praxis.before` is already per call.
+  - **Needs:** none.
+  - **Done when:** Open diff on a file's second Edit shows only that Edit; at turn end the panel lists every changed file once (Bash changes from `git status`) with Open diff and Revert per file. Fake-server test in `praxis-vscode`; checked in a `--shots` image.
+
+- [ ] **T15.3 Autoscroll stays pinned** (§11)
+  - **Why:** `TODO.md`: the chat sometimes stops following the bottom. Reading `keep_bottom`, `next_follow` and the observers in `praxis-vscode-ui` found no root cause (2026-11-26), so this needs a trace.
+  - **Needs:** T15.1.
+  - **Done when:** a `vscode-smoke` step streams a long reply with tool cards opening and closing while the reader is at the bottom and asserts `scrollHeight - scrollTop - clientHeight <= 40` after each step. It fails first, then a pure rule in `view.rs` with a native test fixes it.
+
+- [ ] **T15.4 Turn summary row** (§11) · *Should*
+  - **Why:** the "Turn ended: end_turn" divider shows a raw stop reason. Research (`TODO.md`) asks for time and speed per turn.
+  - **Needs:** T15.1.
+  - **Done when:** the divider reads, for example, "Done · 12.4 s · 3 tool calls · 41 tok/s", and "Stopped" or "Error: …" for other reasons. Wording comes from a `view.rs` function with native tests; tokens/s comes from the existing usage updates, or is left out when unknown.
+
+- [ ] **T15.5 VS Code status-bar item and keybindings** (§11) · *Could* · absorbs T14.12
+  - **Needs:** none.
+  - **Done when:** a status-bar item shows the active chat's model, context % and state, and opens the chat on click. Keybindings and a `praxis.cancel` command follow T14.12's "Done when". A manual check is added to `CHECKLIST.md`.
+
+- [ ] **T15.6 Screenshots as a release check** · *Could*
+  - **Needs:** T15.1.
+  - **Done when:** `--shots` also captures a high-contrast theme, and the live RAM/VRAM poll is paused so images are stable. `scripts/release` prints the shot directory to look at before `--publish`. No pixel diffing (fonts and timing make it flaky).
+
+- [ ] **T15.7 Prefix-cache audit** (§7) · perf
+  - **Why:** `TODO.md`: large models seem to reprocess the whole chat after short exchanges. llama.cpp reuses only the longest common prefix, so any byte change early in the request costs a full reprocess.
+  - **Needs:** none.
+  - **Done when:** `cargo xtask cache-audit` sends two consecutive turns through the fake server, prints the first differing byte offset of the two request bodies, and fails when it lies before the previous request's end. Every cause found gets a regression test. A note in `docs/RESEARCH.md` records LM Studio's prompt-processing time for both turns on one real model, or says it was not measured.
+
+- [ ] **T15.8 Nudge on repeat instead of stopping** (§7) · *Should* · eval-gated
+  - **Why:** T14.8 idea 1, and the Wikipedia docs re-read loop (`TODO.md`). `RunawayDetector` only stops.
+  - **Needs:** T15.12.
+  - **Done when:** on a repeated call the harness appends one fixed hint at the end of the history (so the cached prefix is kept), and stops only on the next repeat. A fake-server test checks this. A targeted eval shows that 4b loop stops fall and success does not.
+
+- [ ] **T15.9 Compaction that keeps artifacts** (§7) · *Should* · eval-gated
+  - **Why:** T14.8 idea 2: after compaction, small models re-fetch paths and errors they had already seen.
+  - **Needs:** T15.12.
+  - **Done when:** the summary and the masked results keep file paths, error lines and IDs word for word (unit test on a fixture transcript), and large-file-catalog makes fewer re-reads after compaction in a targeted eval.
+
+- [ ] **T15.10 Structured worker brief and harness-built report** (§7, ADR 0005) · *Should* · eval-gated
+  - **Why:** T14.10 result: vague briefs and silent worker failures are the main hand-off faults.
+  - **Needs:** T15.12.
+  - **Done when:** `Agent` calls take goal, files, done-check and out-of-scope fields. The harness fills the report `{status, changed_files, checks_run, notes}` from the tool log, so a failed worker always reports `failed` or `blocked`. Fake-server tests; a delegated eval shows success at least as good as the free-text baseline and fewer orchestrator tokens.
+
+- [ ] **T15.11 MCP and plugin failures** `HUMAN` (needs the owner's servers)
+  - **Why:** `TODO.md`: `pdf-generator` and `plugin_rea_rea` show `failed` with 0 tools, and installing `https://github.com/morluto/rea.git` fails. Also, offline `praxis mcp list --json` reports `configured` where the sidebar shows connected, failed or disabled.
+  - **Needs:** none.
+  - **Done when:** each failure is reproduced with its stderr in the owner's setup, fixed or documented as the server's fault, and the offline list uses the sidebar's status words.
+
+- [ ] **T15.12 Move the T14.8 and T14.10 research into RESEARCH.md** · docs
+  - **Why:** the results sit in `TODO.md`, which marks both done, while T14.8 and T14.10 above are still open.
+  - **Needs:** none.
+  - **Done when:** `docs/RESEARCH.md` has both sections, including the still-missing Claude Code and OpenCode prompt comparison and a check of the MAST numbers against the paper. T14.8 and T14.10 are ticked, and T15.8 to T15.10 cite it.
+
+- [ ] **T15.13 Isolated self-check pass** (§7) · *Could* · eval-gated
+  - **Why:** T14.8 idea 3 ("Three Roles, One Model"): the same model reviews only the diff and the task, with no history.
+  - **Needs:** T15.12.
+  - **Done when:** an opt-in setting runs one check call before an edited turn ends. A targeted eval on seeded-bug-* shows a success gain with less than 30% extra wall time, or the task is cut with the numbers.
+
+- [ ] **T15.14 Planner and executor routing** `HUMAN` picks the models · *Could*
+  - **Why:** `TODO.md` item 6: a large model plans and reviews while a small one carries out the steps. Per-agent models exist (T8.6), but on one GPU each swap means a full reload.
+  - **Needs:** T15.10.
+  - **Done when:** the owner picks the model pair. A built-in agent definition routes planning to one and execution to the other, and an eval reports success, wall time and model swaps against one model alone.
 
