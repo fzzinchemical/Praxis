@@ -498,6 +498,8 @@ pub async fn agent_main(spec: &str) -> Result<()> {
                 Vec::new()
             },
             user_memory: 0,
+            // Detected from the task's project, as a user's chat would (T16.4).
+            check: None,
             scoped_rules: if spec["agents_md"] == true {
                 praxis_core::context::prefix::load_scoped_rules(Path::new(WORK), None, None)
             } else {

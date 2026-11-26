@@ -500,7 +500,7 @@ flowchart LR
 - [x] **T15.1 Modern chat panel and screenshot harness** (§11)
   - **Done (2026-11-26):** `vscode-smoke --shots <dir>` injects a showcase turn into the real webview and saves dark, light, diff-popup, command-menu, busy and 700px-wide screenshots. The panel got tool cards with status icons and an actions strip, a floating command menu, quiet picker pills, MCP status dots, an amber permission card, turn dividers, and a footer with a phase dot, a context meter and RAM/VRAM. Stop shows only during a turn; Rewind shows on hover or focus.
 
-- [ ] **T15.15 Background chats and sidebar status dots** (§11) · owner request 2026-11-26
+- [x] **T15.15 Background chats and sidebar status dots** (§11) · owner request 2026-11-26
   - **Why:** closing a chat while it generated killed the agent mid-turn. Like Claude Code, the turn should finish in the background, and the sidebar should show each session's state with a coloured dot.
   - **Needs:** none.
   - **Done when:** closing a chat during a turn keeps its `praxis acp` running and says so (with Stop), and the agent stops when the turn ends, with a notice whose Open chat button loads the session. A permission request while closed raises a notice. Reopening the running session from the sidebar reattaches a new tab to the same agent and replays what it showed; reopening an open session focuses it. Deleting a session always stops its agent. Sidebar rows show a green dot while running, blue while waiting for an answer, red after a failed turn. Native tests cover the turn tracking, transcript buffer, notices and dot rules; `vscode-smoke` closes a chat mid-turn and sees it finish and reopen.
@@ -633,7 +633,7 @@ flowchart LR
   - **Why:** the commonest small-model failure is stopping early with a wrong fix (4b seeded-bug-duration 0/3, README:146). The current nudge only asks the model to run checks (`agent/mod.rs:1041`).
   - **Needs:** none.
   - **Done when:** after an edit and before `end_turn`, the harness runs the check command (`[agent] check`, else AGENTS.md's Commands table, else detection such as `Cargo.toml` → `cargo test`) in the Bash sandbox and appends failures as a tool result, at most 2 rounds. Fake-server tests cover pass and fail. A targeted eval on `tag:edit` shows success up with wall time at most +30%.
-  - **Status:** Gate implemented with fake-server tests; the targeted eval (Done when) is queued for the owner.
+  - **Status (2026-11-26):** the gate is merged with fake-server tests. It runs like a model `Bash` call but stays out of the history (only a failure reaches the model, as a harness note), and only a trusted AGENTS.md may name its command. Evals now run the gate by default (detection), so new boards differ from old ones. Left: an `xtask eval --check on|off` switch and the targeted eval, queued until the owner allows GPU use ([HANDOFF.md](HANDOFF.md)).
 
 - [ ] **T16.5 All Claude Code hook events** (§12, ADR 0007) · compat
   - **Why:** only `PreToolUse` runs; every other event is skipped with a warning (`hooks.rs:68`). Codex's matching request has 525 👍.

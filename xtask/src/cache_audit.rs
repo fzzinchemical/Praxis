@@ -114,6 +114,8 @@ async fn capture() -> Result<Vec<Vec<u8>>> {
             system_prompt: system_prompt(),
             memory,
             user_memory: 0,
+            // The audit makes no edit, so the done-gate never runs.
+            check: None,
             scoped_rules: Vec::new(),
             mask_keep_turns: DEFAULT_MASK_KEEP_TURNS,
             masking: true,

@@ -48,5 +48,6 @@ Praxis: local-first Rust coding agent harness (LM Studio default, Anthropic opt-
 - [docs/agents/gotchas-context-tools.md](docs/agents/gotchas-context-tools.md) — touching context/prefix/compaction, tool schemas or names, MCP
 - [docs/agents/gotchas-sandbox.md](docs/agents/gotchas-sandbox.md) — touching sandbox, Bash tool, Git guard, path confinement, worktrees
 - [docs/agents/gotchas-frontends.md](docs/agents/gotchas-frontends.md) — touching VS Code extension, wasm, ACP, CLI/REPL, signals
+- [docs/HANDOFF.md](docs/HANDOFF.md) — picking up the 2026-11-26 session's work (next steps, owner preferences, open issues)
 - [docs/agents/environment.md](docs/agents/environment.md) — choosing models, toolchain/GPU/LM Studio setup questions
 - [docs/adr/](docs/adr/), [ROADMAP.md](ROADMAP.md), [docs/USER_STORIES.md](docs/USER_STORIES.md), [docs/RESEARCH.md](docs/RESEARCH.md) — need the why behind a decision or a priority
