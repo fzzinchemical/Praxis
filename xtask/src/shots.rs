@@ -5,7 +5,7 @@
 //! (`praxis-vscode/src/protocol.rs`), injected into the panel's frame. Nothing reaches the agent,
 //! so the session the smoke test checks afterwards is unchanged.
 
-use crate::smoke::{Cdp, FRAME};
+use crate::smoke::{Cdp, FRAME, run_command};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::fs;
@@ -112,7 +112,10 @@ async fn busy(shots: &Shots<'_>, workbench: &mut Cdp, ui: &mut Cdp) -> Result<()
         "(() => { document.getElementById('prompt').value = 'Run the tests again'; document.getElementById('prompt-form').requestSubmit(); })()",
     )
     .await?;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // The Sessions view beside the chat shows the running session's green dot.
+    run_command(workbench, "Focus on Sessions View").await?;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     shoot(workbench, &shots.dir, "light-busy").await?;
     let until = Instant::now() + Duration::from_secs(30);
     loop {

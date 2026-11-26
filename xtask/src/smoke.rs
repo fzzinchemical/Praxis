@@ -340,7 +340,7 @@ async fn open_chat(workbench: &mut Cdp) -> Result<()> {
 }
 
 /// Ctrl+Shift+P, then the command's title and Enter: the same path a user takes.
-async fn run_command(workbench: &mut Cdp, title: &str) -> Result<()> {
+pub(crate) async fn run_command(workbench: &mut Cdp, title: &str) -> Result<()> {
     let modifiers = 2 | 8; // CDP bit flags: Ctrl, Shift
     let p =
         json!({"key": "P", "code": "KeyP", "windowsVirtualKeyCode": 80, "modifiers": modifiers});
