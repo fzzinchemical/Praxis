@@ -17,3 +17,5 @@
 - Webview buttons answer through one delegated click listener on the transcript (`output`); an element appended elsewhere (e.g. `body`) never gets its clicks.
 - The webview CSP has no `'unsafe-inline'` style or `img-src`: `setAttribute("style")` and `url(data:…)` in CSS are blocked. Drive visuals with classes, data attributes or native elements (`<meter>`), never inline styles.
 - A webview's service worker is a DevTools target with the webview's URL but no `document`; CDP code must skip `*worker` targets (`smoke::is_webview`).
+- Posting to a disposed webview throws, and a JS throw through wasm skips Rust unwinding, so `RefCell` borrows stay held and the next borrow panics. Agent output goes through `Panel::post`, which skips closed panels.
+- Never drop a child's listener `Closure` from inside that listener (for example `detach` while `react` runs in the stdout handler). Defer it with `setTimeout(0)`, as `on_status` does.

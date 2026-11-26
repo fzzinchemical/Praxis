@@ -20,10 +20,10 @@ The ordered work list of **open** tasks and the source of truth for status; fini
 | **M10** | [Beta 1 feedback](tasks/DONE.md#m10-beta-1-feedback) | 13 | Fix what Beta 1 users hit first: chat history, fewer prompts, plugin commands, subagent activity. |
 | **M11** | [Beta 1.3.0: community requests](#m11-beta-130-community-requests) | 8 | Ship the most-wanted features of other agents that fit a local, single-GPU harness. |
 | **M13** | [Beta 1.4.0: harness fixes](tasks/DONE.md#m13-beta-140-harness-fixes-from-the-performance-notes) | 12 | Fix the harness faults behind the gap to OpenCode, proven by fake-server tests. |
-| **M15** | [Beta 2.4: modern panel and harness upgrades](#m15-beta-24-modern-panel-and-harness-upgrades) | 14 | A panel that looks native and modern, proven by screenshots, and the open TODO research turned into eval-gated tasks. |
+| **M15** | [Beta 2.4: modern panel and harness upgrades](#m15-beta-24-modern-panel-and-harness-upgrades) | 15 | A panel that looks native and modern, proven by screenshots, and the open TODO research turned into eval-gated tasks. |
 | **M16** | [Proposed: competitive upgrades](#m16-proposed-competitive-upgrades) | 15 | Beat other agents on local-model speed and success, first-run setup and trust, from the 2026-11-26 research. |
 
-145 tasks in total. In the graphs, blue tasks are for agents, amber tasks with a heavy border need a person, and grey dashed links come from other milestones.
+146 tasks in total. In the graphs, blue tasks are for agents, amber tasks with a heavy border need a person, and grey dashed links come from other milestones.
 
 ---
 ## M2: Reliability on local models
@@ -481,6 +481,7 @@ flowchart LR
     T15_12["T15.12<br/>Research into RESEARCH.md"]
     T15_13["T15.13<br/>Isolated self-check"]
     T15_14["T15.14<br/>Planner/executor routing"]
+    T15_15["T15.15<br/>Background chats + dots"]
     T15_1 --> T15_3
     T15_1 --> T15_4
     T15_1 --> T15_6
@@ -492,12 +493,17 @@ flowchart LR
 
     classDef task fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef human fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:3px
-    class T15_1,T15_2,T15_3,T15_4,T15_5,T15_6,T15_7,T15_8,T15_9,T15_10,T15_12,T15_13 task
+    class T15_1,T15_15,T15_2,T15_3,T15_4,T15_5,T15_6,T15_7,T15_8,T15_9,T15_10,T15_12,T15_13 task
     class T15_11,T15_14 human
 ```
 
 - [x] **T15.1 Modern chat panel and screenshot harness** (§11)
   - **Done (2026-11-26):** `vscode-smoke --shots <dir>` injects a showcase turn into the real webview and saves dark, light, diff-popup, command-menu, busy and 700px-wide screenshots. The panel got tool cards with status icons and an actions strip, a floating command menu, quiet picker pills, MCP status dots, an amber permission card, turn dividers, and a footer with a phase dot, a context meter and RAM/VRAM. Stop shows only during a turn; Rewind shows on hover or focus.
+
+- [ ] **T15.15 Background chats and sidebar status dots** (§11) · owner request 2026-11-26
+  - **Why:** closing a chat while it generated killed the agent mid-turn. Like Claude Code, the turn should finish in the background, and the sidebar should show each session's state with a coloured dot.
+  - **Needs:** none.
+  - **Done when:** closing a chat during a turn keeps its `praxis acp` running and says so (with Stop), and the agent stops when the turn ends, with a notice whose Open chat button loads the session. A permission request while closed raises a notice. Reopening the running session from the sidebar reattaches a new tab to the same agent and replays what it showed; reopening an open session focuses it. Deleting a session always stops its agent. Sidebar rows show a green dot while running, blue while waiting for an answer, red after a failed turn. Native tests cover the turn tracking, transcript buffer, notices and dot rules; `vscode-smoke` closes a chat mid-turn and sees it finish and reopen.
 
 - [ ] **T15.2 Per-call diffs and "Changes this turn"** (§11) · *Should*
   - **Why:** `TODO.md`: diffs show the whole conversation's change, not each call's. `open_before_diff` diffs against the state before the agent's first change, while `_meta.praxis.before` is already per call.

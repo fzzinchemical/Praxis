@@ -3,6 +3,7 @@
 //! `praxis.open` opens a chat panel. Once its wasm reports ready, `praxis acp` is spawned in the
 //! first workspace folder; prompts, stop and permission answers go to it, typed updates come back.
 
+mod background;
 mod details;
 mod folders;
 mod mcp;
@@ -204,6 +205,15 @@ extern "C" {
     fn event(this: &EventEmitter) -> JsValue;
     #[wasm_bindgen(method)]
     fn fire(this: &EventEmitter, data: &JsValue);
+
+    /// `vscode.ThemeIcon`: a codicon, here tinted for a session's status dot.
+    type ThemeIcon;
+    #[wasm_bindgen(constructor, js_class = "ThemeIcon")]
+    fn new_theme_icon(id: &str, color: &ThemeColor) -> ThemeIcon;
+    /// `vscode.ThemeColor`: a colour id the active theme resolves.
+    type ThemeColor;
+    #[wasm_bindgen(constructor, js_class = "ThemeColor")]
+    fn new_theme_color(id: &str) -> ThemeColor;
 }
 
 #[wasm_bindgen(module = "fs")]
@@ -276,6 +286,16 @@ struct Panel {
     closures: Vec<Closure<dyn FnMut(JsValue)>>,
     /// The newest `MAX_CHANGES` `Write` or `Edit` calls' files before and after each call, by call id, for Open diff.
     changes: VecDeque<(String, CallChange)>,
+    /// The extension's folder, for the scripts of a panel that reattaches.
+    root: Uri,
+    /// What the panel showed since its agent started, replayed into a panel that reattaches.
+    transcript: RefCell<background::Transcript>,
+    /// The panel was closed during a turn and its agent keeps running until the turn ends.
+    background: bool,
+    /// Set when the session is being deleted: closing must stop the agent, never background it.
+    stopping: bool,
+    /// The last turn ended in an error or the agent died, for the sidebar's red dot.
+    errored: bool,
 }
 
 /// Caps `Panel.changes`: each entry holds two full file texts, so a days-long session must not keep them all.
@@ -321,6 +341,19 @@ struct ChildListeners {
 }
 
 impl Panel {
+    /// Shows `message` and keeps it for a panel that reattaches. Nothing is posted once the panel
+    /// is closed: a disposed webview throws, and a throw through wasm would leave borrows held.
+    fn post(&self, message: &str) {
+        self.transcript.borrow_mut().push(message.to_owned());
+        if !self.closed {
+            self.webview.post_message(message);
+        }
+    }
+
+    fn notify(&self, text: &str) {
+        self.post(&protocol::notice(text).to_string());
+    }
+
     /// Writes each line to the agent's stdin, if it is running.
     fn send(&self, lines: impl IntoIterator<Item = String>) {
         if let Some(child) = &self.child {
@@ -555,16 +588,29 @@ fn notify_turn_end(panel: WebviewPanel, text: &str) {
 }
 
 fn open_panel(root: &Uri, output: &OutputChannel, resume: Option<String>) -> Result<(), JsValue> {
-    let options = Object::new();
-    for (key, value) in chat_option_flags() {
-        Reflect::set(&options, &key.into(), &value.into())?;
+    // A session already on screen is revealed; one running in the background gets a new panel
+    // on its agent, which replays what the closed panel showed.
+    if let Some(existing) = resume.as_deref().and_then(live_panel) {
+        if !existing.borrow().closed {
+            existing.borrow().handle.reveal();
+            return Ok(());
+        }
+        let panel = chat_panel(root)?;
+        {
+            let mut state = existing.borrow_mut();
+            state.webview = panel.webview();
+            state.handle = panel.clone();
+            state.closed = false;
+            state.background = false;
+        }
+        wire(&existing, &panel, root)?;
+        save_open_sessions();
+        redraw_status();
+        return Ok(());
     }
-    let roots = Array::of1(root.unchecked_ref());
-    Reflect::set(&options, &"localResourceRoots".into(), &roots)?;
-    let panel = create_webview_panel("praxis.chat", CHAT_TITLE, VIEW_COLUMN_ACTIVE, &options)?;
-    let webview = panel.webview();
+    let panel = chat_panel(root)?;
     let shared: Shared = Rc::new(RefCell::new(Panel {
-        webview: webview.clone(),
+        webview: panel.webview(),
         handle: panel.clone(),
         output: output.clone(),
         child: None,
@@ -577,12 +623,85 @@ fn open_panel(root: &Uri, output: &OutputChannel, resume: Option<String>) -> Res
         closures: Vec::new(),
         changes: VecDeque::new(),
         resume,
+        root: root.clone(),
+        transcript: RefCell::default(),
+        background: false,
+        stopping: false,
+        errored: false,
     }));
-
     track(&shared);
+    wire(&shared, &panel, root)
+}
+
+/// A new chat tab in the active column, allowed to load the extension's scripts.
+fn chat_panel(root: &Uri) -> Result<WebviewPanel, JsValue> {
+    let options = Object::new();
+    for (key, value) in chat_option_flags() {
+        Reflect::set(&options, &key.into(), &value.into())?;
+    }
+    let roots = Array::of1(root.unchecked_ref());
+    Reflect::set(&options, &"localResourceRoots".into(), &roots)?;
+    create_webview_panel("praxis.chat", CHAT_TITLE, VIEW_COLUMN_ACTIVE, &options)
+}
+
+/// The panel showing session `id` or running it in the background, if any.
+fn live_panel(id: &str) -> Option<Shared> {
+    PANELS.with(|panels| {
+        panels
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|state| {
+                let panel = state.borrow();
+                (!panel.closed || panel.background) && panel_session(&panel).as_deref() == Some(id)
+            })
+    })
+}
+
+/// Replays what the panel showed into its (new) webview, without recording it again.
+fn replay(state: &Shared) {
+    let panel = state.borrow();
+    let messages = panel.transcript.borrow().replay();
+    for message in messages {
+        panel.webview.post_message(&message);
+    }
+}
+
+/// Says the agent keeps going, with a Stop button that cancels the turn; the turn's end then
+/// stops the agent as for any background chat.
+fn offer_stop(state: &Shared) {
+    let state = state.clone();
+    let on_choice = Closure::once_into_js(move |choice: JsValue| {
+        if choice.as_string().as_deref() != Some(STOP) {
+            return;
+        }
+        let mut panel = state.borrow_mut();
+        if panel.background {
+            let lines = panel.client.as_mut().map(Client::cancel);
+            panel.send(lines.unwrap_or_default());
+        }
+    });
+    let _ = show_information_with_action(
+        "Praxis keeps working on this chat in the background and tells you when it finishes.",
+        STOP,
+    )
+    .unchecked_into::<Thenable>()
+    .then_once(&on_choice);
+}
+
+const STOP: &str = "Stop";
+
+/// Wires a chat tab to the panel state: messages, the active editor, closing, and its page.
+fn wire(shared: &Shared, panel: &WebviewPanel, root: &Uri) -> Result<(), JsValue> {
+    let webview = panel.webview();
     let state = shared.clone();
     let on_message = Closure::<dyn FnMut(JsValue)>::new(move |message: JsValue| {
         match message.as_string().as_deref().and_then(FromPanel::parse) {
+            // A panel reattached to a running agent (or a reloaded webview) replays what it showed.
+            Some(FromPanel::Ready) if state.borrow().child.is_some() => {
+                replay(&state);
+                post_active(&state);
+            }
             Some(FromPanel::Ready) => {
                 post_active(&state);
                 start(&state);
@@ -634,6 +753,7 @@ fn open_panel(root: &Uri, output: &OutputChannel, resume: Option<String>) -> Res
                 let mut panel = state.borrow_mut();
                 let lines = panel.client.as_mut().map(Client::cancel);
                 panel.send(lines.unwrap_or_default());
+                redraw_status();
             }
             Some(FromPanel::Model(key)) => {
                 let mut panel = state.borrow_mut();
@@ -660,6 +780,7 @@ fn open_panel(root: &Uri, output: &OutputChannel, resume: Option<String>) -> Res
                     .as_mut()
                     .and_then(|client| client.answer(&id, option.as_deref()));
                 panel.send(line);
+                redraw_status();
             }
             None => state
                 .borrow()
@@ -676,13 +797,23 @@ fn open_panel(root: &Uri, output: &OutputChannel, resume: Option<String>) -> Res
 
     let state = shared.clone();
     let on_dispose = Closure::once_into_js(move || {
-        let (disposables, closures) = {
+        let (disposables, closures, background) = {
             let mut panel = state.borrow_mut();
             panel.closed = true;
-            detach(&mut panel);
+            // Closing during a turn leaves the agent running, like Claude Code; it stops when the
+            // turn ends. Deleting the session (`stopping`) always stops it.
+            let running = !panel.stopping
+                && panel.child.is_some()
+                && panel.client.as_ref().is_some_and(Client::turn_open);
+            if running {
+                panel.background = true;
+            } else {
+                detach(&mut panel);
+            }
             (
                 std::mem::take(&mut panel.disposables),
                 std::mem::take(&mut panel.closures),
+                running,
             )
         };
         for registration in disposables {
@@ -692,6 +823,10 @@ fn open_panel(root: &Uri, output: &OutputChannel, resume: Option<String>) -> Res
         drop(closures);
         refresh_mcp();
         save_open_sessions();
+        if background {
+            offer_stop(&state);
+        }
+        redraw_status();
     });
     panel.on_did_dispose(&on_dispose);
 
@@ -763,21 +898,17 @@ fn override_args(settings: &[(&str, Option<Value>)]) -> Vec<String> {
 }
 
 fn start(state: &Shared) {
+    // A new agent replays its session itself, so older messages would show twice.
+    state.borrow().transcript.borrow_mut().clear();
     let Some(cwd) = workspace_dir() else {
-        state
-            .borrow()
-            .webview
-            .notify("Open a folder to use Praxis.");
+        state.borrow().notify("Open a folder to use Praxis.");
         return;
     };
     // `praxis.binaryPath` is machine-scoped in package.json, so a repository can't redirect it.
     let child = match spawn_acp(&cwd) {
         Ok(child) => child,
         Err(error) => {
-            return state
-                .borrow()
-                .webview
-                .notify(&format!("spawn failed: {error:?}"));
+            return state.borrow().notify(&format!("spawn failed: {error:?}"));
         }
     };
     let resume = state.borrow().resume.clone();
@@ -806,7 +937,7 @@ fn start(state: &Shared) {
     let on_error = listener(state, |state, error| {
         let panel = state.borrow();
         panel.output.append(&format!("praxis acp: {error}\n"));
-        panel.webview.notify(&format!("praxis acp failed: {error}"));
+        panel.notify(&format!("praxis acp failed: {error}"));
     });
     child.on_child("error", on_error.as_ref());
     // A write to a dead agent emits `error` on stdin, which is unhandled without this listener.
@@ -848,7 +979,7 @@ struct ProfileJobs {
 fn show_profile(state: &Shared) {
     let panel = state.borrow();
     let Some(key) = panel.client.as_ref().and_then(Client::current_model) else {
-        return panel.webview.notify("Pick a model first.");
+        return panel.notify("Pick a model first.");
     };
     let key = key.to_owned();
     let state = state.clone();
@@ -858,10 +989,8 @@ fn show_profile(state: &Shared) {
         move |result| {
             let panel = state.borrow();
             match result.and_then(|json| profile::parse_rows(&json)) {
-                Ok(rows) => panel
-                    .webview
-                    .post_message(&profile::rows_message(&key, &rows).to_string()),
-                Err(error) => panel.webview.notify(error.trim()),
+                Ok(rows) => panel.post(&profile::rows_message(&key, &rows).to_string()),
+                Err(error) => panel.notify(error.trim()),
             }
         },
     );
@@ -871,7 +1000,7 @@ fn show_profile(state: &Shared) {
 fn set_profile(state: &Shared, field: &str, value: &str) {
     let mut panel = state.borrow_mut();
     let Some(key) = panel.client.as_ref().and_then(Client::current_model) else {
-        return panel.webview.notify("Pick a model first.");
+        return panel.notify("Pick a model first.");
     };
     let args = profile::set_args(key, field, value);
     panel.profile.queue.push_back(args);
@@ -898,8 +1027,8 @@ fn run_profile_jobs(state: &Shared) {
             let panel = next.borrow();
             match result {
                 // A running model keeps the profile it loaded with, so the change applies to the next chat.
-                Ok(_) => panel.webview.notify("Saved. Applies from the next chat."),
-                Err(error) => panel.webview.notify(error.trim()),
+                Ok(_) => panel.notify("Saved. Applies from the next chat."),
+                Err(error) => panel.notify(error.trim()),
             }
         }
         run_profile_jobs(&next);
@@ -943,6 +1072,13 @@ fn send_prompt(
     match (line, &panel.child) {
         (Some(line), Some(child)) => {
             child.stdin().write(&format!("{line}\n"));
+            // The panel drew this prompt itself; a panel that reattaches replays it as a turn.
+            panel
+                .transcript
+                .borrow_mut()
+                .push(background::turn_message(text).to_string());
+            panel.errored = false;
+            redraw_status();
         }
         _ => panel
             .webview
@@ -1002,7 +1138,6 @@ fn open_change(state: &Shared, path: &str, call: Option<&str>) {
     let Some(path) = protocol::change_target(&cwd, path) else {
         state
             .borrow()
-            .webview
             .notify(&format!("Not opened, outside the workspace: {path}"));
         return;
     };
@@ -1128,6 +1263,10 @@ fn react(state: &Shared, mut reaction: Reaction) {
         let reason = message["reason"].as_str().unwrap_or_default();
         message["reason"] = Value::String(protocol::done_reason(reason, limit));
     }
+    let event = reaction
+        .show
+        .as_ref()
+        .and_then(background::background_event);
     if let Some(message) = reaction
         .show
         .as_ref()
@@ -1135,7 +1274,10 @@ fn react(state: &Shared, mut reaction: Reaction) {
     {
         refresh_sessions();
         let reason = message["reason"].as_str().unwrap_or_default();
-        if let Some(text) = turn_notice(window_focused(), CHAT_TITLE, reason) {
+        state.borrow_mut().errored = reason.starts_with("error");
+        // A closed panel can't be revealed; a background chat gets its own notice below.
+        let closed = state.borrow().closed;
+        if let Some(text) = turn_notice(window_focused(), CHAT_TITLE, reason).filter(|_| !closed) {
             notify_turn_end(state.borrow().handle.clone(), &text);
         }
     }
@@ -1143,22 +1285,20 @@ fn react(state: &Shared, mut reaction: Reaction) {
         state.borrow_mut().record_change(change);
     }
     let panel = state.borrow();
-    if let Some(message) = reaction.show {
-        panel.webview.post_message(&message.to_string());
+    if let Some(message) = &reaction.show {
+        panel.post(&message.to_string());
     }
     if let Some(models) = reaction.models {
-        panel.webview.post_message(&models.to_string());
+        panel.post(&models.to_string());
     }
     if let Some(modes) = reaction.modes {
-        panel.webview.post_message(&modes.to_string());
+        panel.post(&modes.to_string());
     }
     if let Some(result) = reaction.mcp {
         let servers = mcp::mcp_servers(&result);
         // A failed listing sends no servers, so the composer's chips clear with the view's problem line.
         let chips = servers.as_deref().unwrap_or_default();
-        panel
-            .webview
-            .post_message(&mcp::chips_message(chips).to_string());
+        panel.post(&mcp::chips_message(chips).to_string());
         publish_mcp(servers);
     }
     if reaction.session_ready {
@@ -1182,6 +1322,66 @@ fn react(state: &Shared, mut reaction: Reaction) {
         answer_diagnostics(state, request);
     }
     panel.send(reaction.send);
+    drop(panel);
+    if let Some(event) = event {
+        on_status(state, event);
+    }
+}
+
+/// Tells the user what a background chat needs, and stops its agent once the turn is over.
+/// Any status change also redraws the sidebar's dots.
+fn on_status(state: &Shared, event: background::BackgroundEvent) {
+    if state.borrow().background {
+        match event {
+            background::BackgroundEvent::Finished { reason } => {
+                offer_open(state, &background::finished_notice(&reason));
+                // Deferred: this runs inside the agent's stdout listener, which `detach` frees.
+                let state = state.clone();
+                let finish = Closure::once_into_js(move || {
+                    let mut panel = state.borrow_mut();
+                    panel.background = false;
+                    detach(&mut panel);
+                });
+                set_timeout(&finish, 0);
+            }
+            background::BackgroundEvent::NeedsAnswer { title } => {
+                offer_open(state, &background::answer_notice(&title));
+            }
+        }
+    }
+    redraw_status();
+}
+
+const OPEN_CHAT: &str = "Open chat";
+
+/// A notice whose button opens the chat's session: it reattaches to a background agent, or loads
+/// the finished session.
+fn offer_open(state: &Shared, text: &str) {
+    let (root, output, id) = {
+        let panel = state.borrow();
+        (
+            panel.root.clone(),
+            panel.output.clone(),
+            panel_session(&panel),
+        )
+    };
+    let on_choice = Closure::once_into_js(move |choice: JsValue| {
+        if choice.as_string().as_deref() == Some(OPEN_CHAT)
+            && let Err(error) = open_panel(&root, &output, id)
+        {
+            show_error_message(&format!("Praxis: could not open the chat: {error:?}"));
+        }
+    });
+    let _ = show_information_with_action(text, OPEN_CHAT)
+        .unchecked_into::<Thenable>()
+        .then_once(&on_choice);
+}
+
+/// Redraws the sessions view so its status dots follow the agents. Deferred, so it never runs
+/// inside a panel's borrow.
+fn redraw_status() {
+    let redraw_now = Closure::once_into_js(|| redraw(|_| {}));
+    set_timeout(&redraw_now, 0);
 }
 
 /// How long `_praxis/diagnostics` waits, so the language servers have reacted to the edit.
@@ -1286,14 +1486,17 @@ fn read_disk(path: &str) -> Option<String> {
 }
 
 fn exited(state: &Shared, code: &str) {
+    redraw_status();
     {
         let mut panel = state.borrow_mut();
         detach(&mut panel);
         panel.client = None;
+        panel.background = false;
+        panel.errored = true;
         if panel.closed {
             return;
         }
-        panel.webview.notify(&format!("praxis acp exited: {code}"));
+        panel.notify(&format!("praxis acp exited: {code}"));
     }
     let message = format!("Praxis exited ({code}). Its log is in the Praxis output channel.");
     let state = state.clone();
@@ -1666,12 +1869,45 @@ fn session_node(item: &SessionItem) -> JsValue {
         ("title", JsValue::from_str("Open session")),
         ("arguments", Array::of1(&JsValue::from_str(&item.id)).into()),
     ]);
-    node(&[
+    let mut fields = vec![
         ("id", JsValue::from_str(&item.id)),
         ("label", JsValue::from_str(&item.label)),
         ("contextValue", JsValue::from_str("session")),
         ("command", command),
-    ])
+    ];
+    // Claude Code's colour code: green running, blue waiting for you, red failed.
+    if let Some(dot) = session_status(&item.id) {
+        let color = ThemeColor::new_theme_color(background::dot_color(dot));
+        fields.push((
+            "iconPath",
+            ThemeIcon::new_theme_icon("circle-filled", &color).into(),
+        ));
+        fields.push(("description", JsValue::from_str(background::dot_label(dot))));
+    }
+    node(&fields)
+}
+
+/// The status dot for session `id`, from the panel running it. A panel busy elsewhere counts as
+/// no dot rather than a borrow failure.
+fn session_status(id: &str) -> Option<background::SessionDot> {
+    PANELS.with(|panels| {
+        panels
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find_map(|state| {
+                let panel = state.try_borrow().ok()?;
+                if panel_session(&panel).as_deref() != Some(id) {
+                    return None;
+                }
+                let client = panel.client.as_ref();
+                background::session_dot(
+                    client.is_some_and(Client::turn_open),
+                    client.is_some_and(Client::waiting),
+                    panel.errored,
+                )
+            })
+    })
 }
 
 /// Asks, then closes the panel showing the session (its agent stops, so the log is free), removes
@@ -1713,7 +1949,17 @@ fn close_panels_of(id: &str) {
             .iter()
             .filter_map(Weak::upgrade)
             .filter(|state| panel_session(&state.borrow()).as_deref() == Some(id))
-            .map(|state| state.borrow().handle.clone())
+            .filter_map(|state| {
+                let mut panel = state.borrow_mut();
+                // A deleted session's agent must stop, not move to the background.
+                panel.stopping = true;
+                if panel.closed {
+                    panel.background = false;
+                    detach(&mut panel);
+                    return None;
+                }
+                Some(panel.handle.clone())
+            })
             .collect()
     });
     // Disposing fires the dispose handler, which borrows the panel, so no borrow may be held here.
