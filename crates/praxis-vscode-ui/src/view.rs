@@ -179,6 +179,7 @@ pub fn turn_summary(
         "cancelled" => "Stopped",
         "max_tokens" => "Hit the output limit",
         "max_turn_requests" => "Hit the turn's request limit",
+        "refusal" => "The model declined",
         other => return format!("Turn ended: {other}"),
     };
     let mut parts = vec![head.to_owned()];
@@ -436,6 +437,14 @@ mod tests {
     }
 
     #[test]
+    fn turn_summary_words_a_refusal() {
+        assert_eq!(
+            turn_summary("refusal", Some(1_500), 0, None),
+            "The model declined · 1.5 s"
+        );
+    }
+
+    #[test]
     fn turn_summary_omits_time_when_it_is_unknown() {
         assert_eq!(
             turn_summary("end_turn", None, 2, None),
@@ -471,8 +480,8 @@ mod tests {
     #[test]
     fn turn_summary_keeps_the_raw_reason_for_unknown_ends() {
         assert_eq!(
-            turn_summary("refusal", Some(1_000), 0, None),
-            "Turn ended: refusal"
+            turn_summary("paused", Some(1_000), 0, None),
+            "Turn ended: paused"
         );
     }
 
