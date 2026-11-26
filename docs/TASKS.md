@@ -21,8 +21,9 @@ The ordered work list of **open** tasks and the source of truth for status; fini
 | **M11** | [Beta 1.3.0: community requests](#m11-beta-130-community-requests) | 8 | Ship the most-wanted features of other agents that fit a local, single-GPU harness. |
 | **M13** | [Beta 1.4.0: harness fixes](tasks/DONE.md#m13-beta-140-harness-fixes-from-the-performance-notes) | 12 | Fix the harness faults behind the gap to OpenCode, proven by fake-server tests. |
 | **M15** | [Beta 2.4: modern panel and harness upgrades](#m15-beta-24-modern-panel-and-harness-upgrades) | 14 | A panel that looks native and modern, proven by screenshots, and the open TODO research turned into eval-gated tasks. |
+| **M16** | [Proposed: competitive upgrades](#m16-proposed-competitive-upgrades) | 15 | Beat other agents on local-model speed and success, first-run setup and trust, from the 2026-11-26 research. |
 
-130 tasks in total. In the graphs, blue tasks are for agents, amber tasks with a heavy border need a person, and grey dashed links come from other milestones.
+145 tasks in total. In the graphs, blue tasks are for agents, amber tasks with a heavy border need a person, and grey dashed links come from other milestones.
 
 ---
 ## M2: Reliability on local models
@@ -526,10 +527,10 @@ flowchart LR
   - **Needs:** none.
   - **Done when:** `cargo xtask cache-audit` sends two consecutive turns through the fake server, prints the first differing byte offset of the two request bodies, and fails when it lies before the previous request's end. Every cause found gets a regression test. A note in `docs/RESEARCH.md` records LM Studio's prompt-processing time for both turns on one real model, or says it was not measured.
 
-- [ ] **T15.8 Nudge on repeat instead of stopping** (§7) · *Should* · eval-gated
-  - **Why:** T14.8 idea 1, and the Wikipedia docs re-read loop (`TODO.md`). `RunawayDetector` only stops.
+- [ ] **T15.8 Measure the repeat nudge** (§7) · *Should* · eval-gated
+  - **Why:** T14.8 idea 1, and the Wikipedia docs re-read loop (`TODO.md`). The nudge already exists (`REPEAT_NUDGE`, `agent/mod.rs:191`, injected at the tail), but no eval has shown its effect.
   - **Needs:** T15.12.
-  - **Done when:** on a repeated call the harness appends one fixed hint at the end of the history (so the cached prefix is kept), and stops only on the next repeat. A fake-server test checks this. A targeted eval shows that 4b loop stops fall and success does not.
+  - **Done when:** a targeted eval with the nudge on and off (paired runs, T16.1 statistics once available) reports 4b loop stops and success, and the Wikipedia loop is reproduced or ruled out with one real MCP run. Tune or cut the nudge from the numbers.
 
 - [ ] **T15.9 Compaction that keeps artifacts** (§7) · *Should* · eval-gated
   - **Why:** T14.8 idea 2: after compaction, small models re-fetch paths and errors they had already seen.
@@ -561,4 +562,112 @@ flowchart LR
   - **Why:** `TODO.md` item 6: a large model plans and reviews while a small one carries out the steps. Per-agent models exist (T8.6), but on one GPU each swap means a full reload.
   - **Needs:** T15.10.
   - **Done when:** the owner picks the model pair. A built-in agent definition routes planning to one and execution to the other, and an eval reports success, wall time and model swaps against one model alone.
+
+## M16: Proposed: competitive upgrades
+
+> From the competitive research of 2026-11-26 ([RESEARCH.md §Competitive upgrades](RESEARCH.md#competitive-upgrades-2026-11-26)): Claude Code, Codex, Cursor, Copilot, Cline, OpenCode, Aider, Goose, Continue, Zed, Crush and Amp, compared on performance, intuitiveness and usability within Praxis's limits (one GPU, Rust only, ACP, Claude Code compatibility). **Proposed, not yet accepted:** the owner sets the priority order. The research's order is T16.2 (cache), then T16.4 (check gate), then T16.1 (statistics), because T16.1 gates every eval-gated task. Repo facts were spot-checked on 2026-11-26. No task needs a new crate except T16.14 (`HUMAN`).
+
+```mermaid
+flowchart LR
+    T16_1["T16.1<br/>Eval statistics + harder tasks"]
+    T16_2["T16.2<br/>Hybrid-model cache rescue"]
+    T16_3["T16.3<br/>praxis tune"]
+    T16_4["T16.4<br/>Executable done-gate"]
+    T16_5["T16.5<br/>All Claude Code hook events"]
+    T16_6["T16.6<br/>Reasoning per step"]
+    T16_7["T16.7<br/>Undo covers Bash + subagents"]
+    T16_8["T16.8<br/>Setup + doctor"]
+    T16_9["T16.9<br/>Latency and cache badge"]
+    T16_10["T16.10<br/>Prefix prewarm"]
+    T16_11["T16.11<br/>MTP / draft decode"]
+    T16_12["T16.12<br/>Verifier-gated retry"]
+    T16_13["T16.13<br/>/btw side question"]
+    T16_14["T16.14<br/>Semantic search"]
+    T16_15["T16.15<br/>Post-edit lint"]
+    T15_7(["T15.7"])
+    T15_7 -.-> T16_2
+    T16_1 --> T16_3
+    T16_2 --> T16_6
+    T16_2 --> T16_10
+    T16_2 --> T16_9
+    T16_3 --> T16_11
+    T16_4 --> T16_12
+    T16_7 --> T16_12
+    T16_4 --> T16_15
+    T16_1 --> T16_14
+
+    classDef task fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:3px
+    classDef other fill:#f3f4f6,stroke:#6b7280,color:#111827
+    class T16_1,T16_2,T16_3,T16_4,T16_5,T16_6,T16_7,T16_8,T16_9,T16_10,T16_11,T16_12,T16_13,T16_15 task
+    class T16_14 human
+    class T15_7 other
+```
+
+- [ ] **T16.1 Eval statistics and a harder task set** (§14) · enabler
+  - **Why:** 13 tasks × 3 runs per model cannot detect gains under about 15 points, and the M2 repo-map test was inconclusive on tiny repos (`DONE.md:657`).
+  - **Needs:** none.
+  - **Done when:** `cargo xtask eval --compare a.json b.json` prints per-task deltas with Wilson 95% CIs and a sign test from paired runs. The board shows median prefill time (TTFT, `first_token_ms`) apart from decode tok/s, plus a cache-miss count. 10–20 new multi-file tasks on larger repos are added, each proven by `./scripts/prove-evals`.
+
+- [ ] **T16.2 Hybrid-model cache rescue** (§7) · perf
+  - **Why:** qwen3.5-4b is a hybrid recurrent model (`architecture: qwen35`, `context_checkpoints: 32`). llama.cpp reprocesses the whole prompt for it even on a pure append ([llama.cpp #24714](https://github.com/ggml-org/llama.cpp/issues/24714), [#21383](https://github.com/ggml-org/llama.cpp/issues/21383)), so the append-only prefix may save nothing on the default model. T15.7 checks request bytes only.
+  - **Needs:** T15.7.
+  - **Done when:** `cargo xtask cache-audit --real <model>` reports turn-2 TTFT ÷ turn-1 TTFT at a 16k-token history for qwen3.5-4b and a non-hybrid control (gemma). It then tries #24714's workaround (earlier turns as separate messages, the assistant turn sent back byte-identical), LM Studio's stateful `/api/v1/chat` with `previous_response_id`, and `parallel` 1 vs 4. Target ≤ 0.25 on 4b; every result is recorded in RESEARCH.md, including "no fix possible".
+
+- [ ] **T16.3 `praxis tune`: per-model profiles learned from evals** (§7) · perf · differentiator
+  - **Why:** the best settings flip sign between models and VRAM sizes (MTP: decode +24–67% but prefill −22–26% on 16 GB). No competitor tunes itself.
+  - **Needs:** T16.1.
+  - **Done when:** `cargo xtask tune --model X --tasks tag:quick` sweeps reasoning, `flash_attention`, `eval_batch_size`, KV offload, context, temperature and `constrained_retry` through the LM Studio load and request fields (`provider/admin.rs`, `agent/profile.rs`). It writes the winning `[profiles."X"]` with the run cited, beating the default on wall time or success with a CI that excludes zero, or reports "no change".
+
+- [ ] **T16.4 Executable done-gate** (§7) · perf
+  - **Why:** the commonest small-model failure is stopping early with a wrong fix (4b seeded-bug-duration 0/3, README:146). The current nudge only asks the model to run checks (`agent/mod.rs:1041`).
+  - **Needs:** none.
+  - **Done when:** after an edit and before `end_turn`, the harness runs the check command (`[agent] check`, else AGENTS.md's Commands table, else detection such as `Cargo.toml` → `cargo test`) in the Bash sandbox and appends failures as a tool result, at most 2 rounds. Fake-server tests cover pass and fail. A targeted eval on `tag:edit` shows success up with wall time at most +30%.
+
+- [ ] **T16.5 All Claude Code hook events** (§12, ADR 0007) · compat
+  - **Why:** only `PreToolUse` runs; every other event is skipped with a warning (`hooks.rs:68`). Codex's matching request has 525 👍.
+  - **Needs:** none.
+  - **Done when:** `PostToolUse`, `Stop`/`SubagentStop` (`decision: block` continues the turn), `UserPromptSubmit`, `SessionStart` and `Notification` fire with Claude Code's JSON stdin/stdout semantics. One fixture per event passes.
+
+- [ ] **T16.6 Reasoning on or off per step** (§7) · perf
+  - **Why:** the 4b model offers reasoning `off|on` (default `on`), and Praxis never sets it.
+  - **Needs:** T16.2 (to confirm that toggling keeps the cached prefix).
+  - **Done when:** a profile field `reasoning = auto|on|off` is sent per request (`auto` = on for a turn's first reply and after a failed tool result). First check whether LM Studio's OpenAI-compatible endpoint accepts it (unverified). A targeted eval reports 4b wall time and success for auto vs on.
+
+- [ ] **T16.7 Undo that covers Bash and subagents** (§10) · usability · beats Claude Code
+  - **Why:** `/undo` skips Bash effects (`checkpoint.rs:16`); Claude Code's checkpoints also skip Bash and subagent edits. Codex's matching request has 507 👍.
+  - **Needs:** none.
+  - **Done when:** before each mutating Bash call and each subagent run, the tracked and untracked tree is snapshotted into a private ref (throwaway index, `git write-tree`), and `/undo` and `/rewind` restore it. Tests cover a restored `rm` of an untracked file and a rewound subagent edit; ignored paths are reported as not restorable. Outside git, behaviour is unchanged.
+
+- [ ] **T16.8 Guided setup and `praxis doctor`** · intuitiveness
+  - **Why:** first-run setup is where local agents lose users: LM Studio's 4k default context, and auto-discovery requests (OpenCode, 250 👍).
+  - **Needs:** none.
+  - **Done when:** `praxis setup` checks Landlock, the LM Studio server and RAM/VRAM headroom. It lists models with a fit estimate (`lms load --estimate-only` when present, else `size_bytes`) and writes a config with the largest tool-capable model that fits. `praxis doctor` exits non-zero with one line per failed check. Fake-server tests; VS Code first-run walkthrough over ACP.
+
+- [ ] **T16.9 Latency and cache badge** (§11) · usability · differentiator
+  - **Needs:** T16.2.
+  - **Done when:** the panel footer estimates the wait before a request ("prefill ~18k tok ≈ 14 s") and marks a cache miss afterwards (TTFT ÷ measured prefill rate) with its likely cause: compaction, a memory change or a model swap. The core sends `_meta.praxis.timing`. `view.rs` tests cover the wording; a `--shots` image shows a miss.
+
+- [ ] **T16.10 Prefix prewarm** (§7) · perf
+  - **Needs:** T16.2 (on hybrid models it only helps if a checkpoint lands at the prefix end).
+  - **Done when:** behind a profile flag, the stable prefix is sent with `max_tokens: 1` when a session opens, after a model swap back from a subagent, and after `/compact`. A fake-server test shows that body is a byte prefix of turn 1's. A real-model note reports turn-1 TTFT with and without prewarm.
+
+- [ ] **T16.11 MTP or draft-model decode for large models** (§7) · perf
+  - **Needs:** T16.3.
+  - **Done when:** profile fields for `draft_model` and MTP exist, whether REST load accepts them is checked, and a ≥27B model's board with the feature on vs off decides the default.
+
+- [ ] **T16.12 Verifier-gated retry** (§7) · perf · *Could* · eval-gated
+  - **Needs:** T16.4, T16.7.
+  - **Done when:** when the done-gate still fails after 2 rounds, the turn is rewound and retried once or twice with a short failure note. The retry runs sequentially, so the cached prefix is kept. An opt-in targeted eval on seeded-bug-* shows a gain with a CI (T16.1), or the task is cut with the numbers.
+
+- [ ] **T16.13 `/btw` side question** · usability · *Could*
+  - **Done when:** `/btw <question>` answers from the current context with no tools, in a separate slot, and is never added to the history. A test shows the reply is absent from the session log and from the next request body; the UI says the answer may be slow.
+
+- [ ] **T16.14 Semantic code search** `HUMAN` lifts the "Embeddings or RAG: Won't" decision · *Could*
+  - **Needs:** T16.1 (the larger repos).
+  - **Done when:** an optional embedding index (LM Studio `/v1/embeddings`) backs a `Search` tool, and localisation-heavy tasks gain at least one pass per model with no loss elsewhere, or the task is cut.
+
+- [ ] **T16.15 Post-edit lint outside VS Code** (§6) · usability
+  - **Needs:** T16.4 (shares the check runner).
+  - **Done when:** in ACP and the CLI, after an Edit or Write, the profile's lint command runs on the changed file and its errors are appended, as T11.3 does in VS Code. A fake-server test; an eval shows no fall in success.
 
