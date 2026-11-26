@@ -57,6 +57,9 @@ impl McpServer {
     }
 }
 
+/// Shown when a toggle is clicked with no open chat to send it to. Servers are trusted now, so there is no approval to offer.
+pub const NO_SESSION_MESSAGE: &str = "Open a chat to toggle MCP servers";
+
 /// Maps a `_praxis/mcp_servers` answer, `{"servers": [...]}`. One malformed row fails the whole
 /// listing rather than hiding a server, as the other views do.
 pub fn mcp_servers(result: &Value) -> Result<Vec<McpServer>, String> {
@@ -173,6 +176,27 @@ mod tests {
                 {"name": "git", "status": "failed", "enabled": false}
             ]})
         );
+    }
+
+    #[test]
+    fn the_sidebar_never_offers_approval() {
+        // MCP servers are trusted (commit d2d0287), so no sidebar text may ask for approval.
+        assert!(!NO_SESSION_MESSAGE.to_lowercase().contains("approv"));
+        for status in [
+            Status::Connected,
+            Status::Failed,
+            Status::Configured,
+            Status::Unknown("warming".to_owned()),
+        ] {
+            let server = McpServer {
+                name: "fs".to_owned(),
+                source: "user".to_owned(),
+                status,
+                tools: vec![],
+                enabled: true,
+            };
+            assert!(!server.description().to_lowercase().contains("approv"));
+        }
     }
 
     #[test]

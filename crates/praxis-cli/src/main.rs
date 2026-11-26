@@ -111,7 +111,7 @@ enum Command {
 #[derive(Subcommand)]
 enum McpCommand {
     List {
-        /// Print `{"servers": [...]}` with each server's name, source, status and command when it needs approval.
+        /// Print `{"servers": [...]}` with each server's name, source, status, tools and enabled flag.
         #[arg(long)]
         json: bool,
     },

@@ -2085,12 +2085,10 @@ fn refresh_mcp() {
     }
 }
 
-/// A user's approve or toggle needs a live session; without one, the view says so instead of listing.
+/// A toggle needs a live session; without one, the view says so instead of listing.
 fn act_on_mcp(build: impl Fn(&Client) -> Option<String>) {
     if !send_mcp(build) {
-        publish_mcp(Err(
-            "Open a chat to approve or toggle MCP servers".to_owned()
-        ));
+        publish_mcp(Err(mcp::NO_SESSION_MESSAGE.to_owned()));
     }
 }
 
