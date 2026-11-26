@@ -125,6 +125,75 @@ Checked 2026-11-12 against the [memory](https://code.claude.com/docs/en/memory.m
 
 Not confirmed: whether local Claude Code expands `@file` inside skill bodies (docs only mention it for synced skills), so the praxis doesn't.
 
+## Agentic behaviour on small models
+
+Researched on 2026-11-16 (web research only, no eval run yet). Task: T14.8 in [TASKS.md](TASKS.md). Hypotheses stay untested until the targeted evals in T15.8 to T15.13 run.
+
+**Finding:** for small models the harness matters as much as the weights. The papers name mechanical failures: action loops, lost artifacts after compaction, malformed calls. This matches our M13 finding that most failures came from the harness.
+
+| Source | Finding | Relevance |
+|---|---|---|
+| [SWE-Protégé, 2602.22124](https://arxiv.org/html/2602.22124v1) | Names "pervasive action looping" | Loop breaking |
+| [FrogNano, 2609.07925](https://www.emergentmind.com/papers/2609.07925) | Calls the harness "particularly consequential" for a 4B agent | Harness over weights |
+| [2604.00362](https://arxiv.org/pdf/2604.00362) | Models fall well short of published scores inside an unoptimised harness | Same as M13 |
+| [Three Roles, One Model, 2604.11465](https://arxiv.org/abs/2604.11465) | One frozen Qwen3-8B as summariser, main agent and isolated corrector. AppWorld 5.4% to 8.9% (FP16), 3.0% to 5.9% (AWQ). No per-role ablation | Isolated self-check (T15.13) |
+| [2608.08654](https://arxiv.org/pdf/2608.08654) | MCP vs CLI across 7 scaffolds and 5 models: scaffold matters more than tool interface | Scaffold design |
+| [2604.03515](https://arxiv.org/pdf/2604.03515), [2607.03691](https://huggingface.co/papers/2607.03691.md) | How scaffolds are built and how they change over time | Background |
+
+**Cost note:** the isolated corrector is a call with no shared prefix, so on one GPU it costs a full prompt reprocess. The paper gives no per-role ablation.
+
+**Ranked ideas** (by expected gain against prefix and cache cost, SPEC §7; my judgement, unverified):
+
+1. **Loop breaking in code (T15.8).** On a repeat, inject a short fixed nudge at the end of the history instead of stopping, e.g. "this Edit failed twice; Read the file again". Cost: tail only, cache kept. `RunawayDetector` only stops today. Hypothesis: the seeded-bug-duration "loop stop, repeated Edit" failure becomes a pass; 4b loop stops fall by at least 50%.
+2. **Artifact-preserving compaction (T15.9).** The summary or mask keeps exact paths, error lines and IDs verbatim. Cost: only when compaction runs. Hypothesis: fewer re-fetches after compaction on large-file-catalog.
+3. **Isolated self-check pass (T15.13).** The same model gets only the diff and the task, and replies OK or with a fix. Cost: one uncached call per edited turn. Hypothesis: a success gain on seeded-bug-* at under 30% extra wall time. Gated behind evals.
+
+Claude Code and OpenCode behaviour is in [Claude Code and OpenCode prompt comparison](#claude-code-and-opencode-prompt-comparison).
+
+## Orchestrator and worker hand-off
+
+Researched on 2026-11-16 (web research only). Task: T14.10 in [TASKS.md](TASKS.md). Today only a worker's final report reaches the orchestrator (ADR 0005, T8.5).
+
+**Findings:**
+
+- Anthropic's [multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system): every brief needs an objective, output format, tool and source guidance, and task boundaries. Vague briefs led to duplicated and off-target work. Multi-agent runs used about 15x the tokens of chat (single agents about 4x), and token use explained 80% of performance variance. Observed failures: too many workers (50 for simple queries), working past "enough", and noisy cross-talk. For large outputs, workers write artifacts to files and return references.
+- **MAST** (Cemri et al., [arXiv 2503.13657](https://arxiv.org/abs/2503.13657)): 1600+ annotated traces across 7 multi-agent frameworks, 14 failure modes in 3 categories. Checked against the arXiv abstract on 2026-11-26. The page does not name a venue (the earlier note said NeurIPS 2025; unverified). **Unverified:** the failure-rate range of 41-86.7% and the inter-agent misalignment share of 32-37%. The page gives neither; only the secondary [summary](https://tianpan.co/blog/2025-10-14-why-multi-agent-llm-systems-fail) states them, so check the full paper before quoting.
+- Hand-off failures: AgentAsk sorts them into Data Gap, Referential Drift, Signal Corruption and Capability Gap ([survey](https://arxiv.org/pdf/2605.14892)). A [failure-localisation taxonomy](https://arxiv.org/pdf/2607.28802) and two write-ups ([1](https://www.alexgoryachev.com/alex-posts/agentic-ai-multi-agent-handoff-failures), [2](https://makmel.pages.dev/blog/2026-04-27-multi-agent-orchestration-failure)) flag **silent worker failure**: an empty result looks the same as a failed one.
+
+**Formats for us** (one GPU, so each model swap costs a full load):
+
+| Format | Assessment |
+|---|---|
+| Structured brief: goal, files, done check, out of scope | Cheap, and addresses the failures above. **Best** |
+| Report `{status: done\|blocked\|failed, changed_files, checks_run, notes}`, filled from the tool log by the harness, not the model (as T5.7 does) | Fixes silent failure and keeps the orchestrator's context small |
+| Worker asks the orchestrator a question | Avoid: each question can swap the model twice. Return `blocked` with the question instead |
+| Shared scratch files | Good for big outputs; the report carries the path only. The worktree already provides this |
+
+**Proposed task (T15.10):** brief template plus harness-built report envelope.
+**Eval hypothesis:** on a delegated version of rename-type and seeded-bug-*, worker success is at least the free-text baseline, orchestrator tokens per delegation fall by at least 30%, and there are zero silent failures (every failed worker reports `failed` or `blocked`).
+
+## Claude Code and OpenCode prompt comparison
+
+Checked 2026-11-26. Mostly unverified: the sources are community captures and forum posts, not the vendors' own prompt files.
+
+| Area | Claude Code | OpenCode | Status |
+|---|---|---|---|
+| Subagent use | Captures say to prefer the Task tool with specialised agents to save context, e.g. Explore for file search ([capture](https://gist.github.com/chigkim/1f37bb2be98d97c952fd79cbb3efb1c6), [docs](https://code.claude.com/docs/en/sub-agents)) | Not checked | Claude Code partly verified; captures are unofficial |
+| Task reminders | `<system-reminder>` nudges to use task tools when unused for a while ([issue](https://github.com/anthropics/claude-code/issues/26038)) | Not checked | User report only |
+| Model base prompt | Not checked | A custom agent prompt may replace the model-family base prompt in V2 ([issue 34774](https://github.com/anomalyco/opencode/issues/34774)) | Unverified: one issue, not confirmed upstream |
+| Prompt assembly | Not checked | Base prompt, environment and AGENTS.md-style instruction files ([forum](https://forums.basehub.com/anomalyco/opencode/21)) | Secondary sources only |
+
+Implication: both tools use a reminder at the point of drift, not only a static rule. That supports T15.8.
+
+## Sources added for these sections
+
+| Short name | Paper | Status |
+|---|---|---|
+| MAST | [Cemri et al., Why Do Multi-Agent LLM Systems Fail?](https://arxiv.org/abs/2503.13657) | arXiv preprint; venue not named on page |
+| SWE-Protégé | [2602.22124](https://arxiv.org/html/2602.22124v1) | Preprint |
+| Three Roles, One Model | [2604.11465](https://arxiv.org/abs/2604.11465) | Preprint |
+| AgentAsk survey | [2605.14892](https://arxiv.org/pdf/2605.14892) | Preprint |
+
 ## Sources
 
 Status is as listed on each paper's page on 2026-11-06.

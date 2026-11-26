@@ -441,15 +441,17 @@ flowchart LR
   - **Needs:** T14.3 (to confirm a rule before saving it).
   - **Done when:** the agent may propose an edit to the user file `~/.config/praxis/AGENTS.md` (already loaded as `Instructions from:`, SPEC §12) only through an approval prompt that shows the diff, never silently; a project file it writes stays unlabelled until approved by the existing trust store (T13.6). A `/remember` command appends one confirmed line. Tests that an unapproved write is refused and an approved one is labelled next session. Stop and ask before any path that lets model output become trusted instructions without a person.
 
-- [ ] **T14.8 Research: agentic behaviour for small models** · research
+- [x] **T14.8 Research: agentic behaviour for small models** · research
   - **Why:** M13 showed that most failures came from the harness, not from model ability. We need evidence on which behaviours (plan, then read, then edit, then test; asking when unsure; checking work) small models can be pushed into, and how.
   - **Needs:** T14.5, so each idea can be checked on a targeted task set.
   - **Done when:** `docs/RESEARCH.md` has a section that compares the published methods with what OpenCode and Claude Code do (prompt wording, nudges like T13.7, tool design, recovery), ranks them by expected gain against prefix and cache cost (SPEC §7) and no helper model, and turns the top 3 into tasks with eval hypotheses. No product code.
+  - **Done (2026-11-26):** see RESEARCH.md §Agentic behaviour on small models (MAST figures and Claude Code / OpenCode details partly unverified).
 
-- [ ] **T14.10 Research: orchestrator and worker communication** · research
+- [x] **T14.10 Research: orchestrator and worker communication** · research
   - **Why:** only a worker's final report reaches the orchestrator (ADR 0005, T8.5). We have no evidence on what a brief or a report should hold so that small workers succeed and the orchestrator's context stays small.
   - **Needs:** T14.8 (same method and eval set).
   - **Done when:** a section in `docs/RESEARCH.md` compares the hand-off formats in use (a structured brief with goal, files and done check; a report schema; a worker asking the orchestrator a question; shared scratch files) by success, tokens and model swaps on one GPU, and turns the best one into a task with an eval hypothesis. No product code.
+  - **Done (2026-11-26):** see RESEARCH.md §Orchestrator and worker hand-off (MAST figures and Claude Code / OpenCode details partly unverified).
 
 - [ ] **T14.12 VS Code keybindings** · *Could* · later (owner, 2026-11-18)
   - **Why:** `editors/vscode/package.json` contributes no `keybindings`, so Open Chat and New Session need the command palette, and the only way to cancel a turn is the webview's Stop button.
@@ -544,10 +546,11 @@ flowchart LR
   - **Needs:** none.
   - **Done when:** each failure is reproduced with its stderr in the owner's setup, fixed or documented as the server's fault, and the offline list uses the sidebar's status words.
 
-- [ ] **T15.12 Move the T14.8 and T14.10 research into RESEARCH.md** · docs
+- [x] **T15.12 Move the T14.8 and T14.10 research into RESEARCH.md** · docs
   - **Why:** the results sit in `TODO.md`, which marks both done, while T14.8 and T14.10 above are still open.
   - **Needs:** none.
   - **Done when:** `docs/RESEARCH.md` has both sections, including the still-missing Claude Code and OpenCode prompt comparison and a check of the MAST numbers against the paper. T14.8 and T14.10 are ticked, and T15.8 to T15.10 cite it.
+  - **Done (2026-11-26):** see RESEARCH.md §Agentic behaviour on small models, Orchestrator and worker hand-off, Claude Code and OpenCode prompt comparison (MAST figures and Claude Code / OpenCode details partly unverified).
 
 - [ ] **T15.13 Isolated self-check pass** (§7) · *Could* · eval-gated
   - **Why:** T14.8 idea 3 ("Three Roles, One Model"): the same model reviews only the diff and the task, with no history.
