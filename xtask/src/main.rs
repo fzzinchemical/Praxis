@@ -1,6 +1,7 @@
 //! Dev tasks. `cargo xtask vsix` packages the VS Code extension without npm or vsce (ADR 0001);
-//! `cargo xtask eval` runs the model evals (SPEC §14); `vscode-smoke` drives a real VS Code (SPEC §14).
+//! `cargo xtask eval` runs the model evals (SPEC §14); `vscode-smoke` drives a real VS Code (SPEC §14); `cache-audit` checks prompt-cache prefixes (SPEC §7).
 
+mod cache_audit;
 mod eval;
 mod shots;
 mod smoke;
@@ -46,10 +47,13 @@ async fn async_main() -> Result<()> {
         Some((command, [flag, dir])) if command == "vscode-smoke" && flag == "--shots" => {
             smoke::vscode_smoke(Some(dir.into())).await
         }
+        Some((command, [])) if command == "cache-audit" => cache_audit::cache_audit().await,
         Some((command, rest)) if command == "eval" => eval::eval(rest, workspace_root()?).await,
         // Runs inside the sandbox that `eval` starts.
         Some((command, [spec])) if command == "eval-agent" => eval::agent_main(spec).await,
-        _ => bail!("usage: cargo xtask vsix | vscode-smoke [--shots <dir>] | eval --model <id>"),
+        _ => bail!(
+            "usage: cargo xtask vsix | vscode-smoke [--shots <dir>] | eval --model <id> | cache-audit"
+        ),
     }
 }
 
