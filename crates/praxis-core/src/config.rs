@@ -293,6 +293,9 @@ pub struct AgentSettings {
     pub max_turn_requests: u32,
     /// Load a model without asking (SPEC §5.2). Defaults on; a project file can't turn it on.
     pub auto_load: bool,
+    /// The command the harness runs after the model edits files and before the turn ends
+    /// (T16.4). `None` detects one from the project; `Some("")` turns the gate off.
+    pub check: Option<String>,
 }
 
 impl Default for AgentSettings {
@@ -300,6 +303,7 @@ impl Default for AgentSettings {
         Self {
             max_turn_requests: DEFAULT_MAX_TURN_REQUESTS,
             auto_load: true,
+            check: None,
         }
     }
 }
@@ -731,6 +735,10 @@ fn split_widening(project: &mut Table, user_mode: Mode) -> (Table, Vec<String>) 
     let auto_load = project.get("agent").and_then(|a| a.get("auto_load"));
     if auto_load.and_then(Value::as_bool) == Some(true) {
         keys.push("agent.auto_load");
+    }
+    // A project's check command runs on every edit, so it waits for approval like other widening.
+    if project.get("agent").and_then(|a| a.get("check")).is_some() {
+        keys.push("agent.check");
     }
     let mut widening = Table::new();
     for key in &keys {

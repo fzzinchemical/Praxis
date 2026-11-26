@@ -9,6 +9,7 @@ mod summary;
 use self::loop_detection::LoopDetector;
 use self::report::{Report, ToolLog};
 use self::runaway::RunawayDetector;
+pub mod check;
 pub mod profile;
 pub mod recovery;
 
