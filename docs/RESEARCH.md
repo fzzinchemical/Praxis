@@ -144,7 +144,7 @@ Researched on 2026-11-16 (web research only, no eval run yet). Task: T14.8 in [T
 
 **Ranked ideas** (by expected gain against prefix and cache cost, SPEC §7; my judgement, unverified):
 
-1. **Loop breaking in code (T15.8).** On a repeat, inject a short fixed nudge at the end of the history instead of stopping, e.g. "this Edit failed twice; Read the file again". Cost: tail only, cache kept. `RunawayDetector` only stops today. Hypothesis: the seeded-bug-duration "loop stop, repeated Edit" failure becomes a pass; 4b loop stops fall by at least 50%.
+1. **Loop breaking in code (T15.8).** On a repeat, inject a short fixed nudge at the end of the history instead of stopping, e.g. "this Edit failed twice; Read the file again". Cost: tail only, cache kept. A repeat nudge already exists (`REPEAT_NUDGE`, `crates/praxis-core/src/agent/mod.rs:191`, injected at `:1108`), so T15.8 now only measures it. Hypothesis: the seeded-bug-duration "loop stop, repeated Edit" failure becomes a pass; 4b loop stops fall by at least 50%.
 2. **Artifact-preserving compaction (T15.9).** The summary or mask keeps exact paths, error lines and IDs verbatim. Cost: only when compaction runs. Hypothesis: fewer re-fetches after compaction on large-file-catalog.
 3. **Isolated self-check pass (T15.13).** The same model gets only the diff and the task, and replies OK or with a fix. Cost: one uncached call per edited turn. Hypothesis: a success gain on seeded-bug-* at under 30% extra wall time. Gated behind evals.
 
@@ -193,6 +193,75 @@ Implication: both tools use a reminder at the point of drift, not only a static 
 | SWE-Protégé | [2602.22124](https://arxiv.org/html/2602.22124v1) | Preprint |
 | Three Roles, One Model | [2604.11465](https://arxiv.org/abs/2604.11465) | Preprint |
 | AgentAsk survey | [2605.14892](https://arxiv.org/pdf/2605.14892) | Preprint |
+
+## Competitive upgrades (2026-11-26)
+
+Researched on 2026-11-26 (web research; repo citations spot-checked). No eval run yet. Tasks: M16 in [TASKS.md](TASKS.md). Every upgrade stays a hypothesis until its eval runs.
+
+**Executive findings**
+
+- **The default model family may get no prefix cache.** qwen3.5-4b is a hybrid recurrent model (`"architecture": "qwen35"`, `context_checkpoints: 32`; `crates/praxis-core/tests/fixtures/lmstudio/qwen3.5-4b/models.response.json:7,23`). llama.cpp forces full prompt reprocessing on Qwen3.5 even when a request only appends text ([#24714](https://github.com/ggml-org/llama.cpp/issues/24714), closed as stale; a maintainer called it "expected behaviour"), and `cache_reuse` is unsupported for hybrids ([#21383](https://github.com/ggml-org/llama.cpp/issues/21383)). The append-only prefix design may buy nothing on 4b. T15.7 only diffs request bytes against a fake server, so it would not catch this.
+- **Praxis never sets per-request or per-model load options** beyond `context_length` (`crates/praxis-core/src/provider/admin.rs:124-131`). Not set: reasoning on/off (the 4b fixture offers off|on, default on, line 41), `flash_attention`, `eval_batch_size`, KV offload, MTP or draft models.
+- **The best decode speed-up depends on the model.** On a 16 GB RTX 4080, MTP raised decode 24-67% but cut prefill 22-26% and shrank usable context from 80K to 10-40K. It was a net loss for the 35B MoE on 16 GB ([dev.to](https://dev.to/rosgluk/qwen-36-27b-and-35b-mtp-vs-standard-on-16gb-gpu-42jd)). This argues for a self-tuning profile built from evals, which no competitor has.
+- **Biggest fixable failure: the small model stops early with a wrong fix.** 4b seeded-bug-duration 0/3, several gemma tasks (`README.md:146`). The current check nudge only asks (`agent/mod.rs:1041`). A harness-run check command (Aider `--auto-test`) is cheap and adds only tail tokens.
+- **Claude Code compatibility gap.** Only PreToolUse hooks run; other events are skipped with a warning (`hooks.rs:68-70`). Codex "Event Hooks" request has 525 👍 ([#2109](https://github.com/openai/codex/issues/2109)).
+- **Undo can beat Claude Code.** Praxis undo skips Bash effects (`tools/checkpoint.rs:16`). Claude Code's docs say it does not track Bash-only changes or subagent edits either ([docs](https://code.claude.com/docs/en/checkpointing)). Codex "/undo back" request has 507 👍 ([#9203](https://github.com/openai/codex/issues/9203)).
+- **Measurement is the bottleneck.** 13-14 tasks × 3 runs (39 runs per model) cannot detect gains much under about 15 points.
+- **First-run setup loses local users.** LM Studio's 4k default context ([guide](https://dev.to/jovan_chan_9500711396d4e6/continuedev-lm-studio-2026-setup-guide-the-context-window-dial-you-must-set-before-loading-29lb)). OpenCode "auto-discover models" request has 250 👍 ([#6231](https://github.com/anomalyco/opencode/issues/6231)). Cline "use Claude" upsell for local models has 58 👍 ([#5915](https://github.com/cline/cline/issues/5915)).
+
+**Ranked recommendations**
+
+Tasks: M16 in [TASKS.md](TASKS.md). Effort: S, M, L as the research gave them.
+
+| ID | Upgrade | Evidence | Expected gain / cost |
+|---|---|---|---|
+| R1 | **Hybrid-model cache rescue** (perf). Extend T15.7 to a real server: (a) measure turn-2 TTFT on qwen3.5-4b vs gemma (non-hybrid control); (b) try #24714's workaround: earlier turns as separate messages, assistant turn sent back byte-identical (`context/prefix.rs`, `strip_thinking` in `agent/profile.rs`); (c) LM Studio stateful `/api/v1/chat` with `previous_response_id` ([docs](https://lmstudio.ai/docs/developer/rest/chat)) as optional provider path; (d) parallel 1 vs 4 (fixture line 21), slot choice may land cold (unverified) | #24714, #21383, fixture, TODO.md | Full reprocess per turn → tail only; size unmeasured. Effort M (c is L). No new dep |
+| R2 | **`praxis tune` self-tuning per-model profile** (perf, differentiator). Sweeps reasoning off/on, `flash_attention`, `eval_batch_size`, `offload_kv_cache_to_gpu` ([docs](https://lmstudio.ai/docs/developer/rest/load)), MTP/draft, context, temperature, `constrained_retry`; writes the winning `[profiles."X"]` with eval evidence | MTP sign flips by model and VRAM ([dev.to](https://dev.to/rosgluk/qwen-36-27b-and-35b-mtp-vs-standard-on-16gb-gpu-42jd)); harness settings move scores a lot ([2604.00362](https://arxiv.org/pdf/2604.00362)); ACE +10.6% from context adapted on execution feedback ([2510.04618](https://arxiv.org/abs/2510.04618), ICLR 2026) | Each sweep point is a reload (minutes). Effort L; needs R7 |
+| R3 | **Executable done-gate** (perf). After edits and before `end_turn`, run a check command and append failing output (max 2 rounds). Command from `[agent] check`, the AGENTS.md Commands table, or detection; runs in the Landlock Bash sandbox. Replaces the ask-only nudge (`agent/mod.rs:1041`) | Aider [auto-test](https://aider.chat/docs/usage/lint-test.html); 4b failures (`README.md:146`). Hypothesis: seeded-bug-duration on 4b 0/3 → at least 2/3 | Tail only; wall time up by the test run. Effort S-M |
+| R4 | **Full Claude Code hook events** (usability, compat). PostToolUse, Stop/SubagentStop (decision: block continues), UserPromptSubmit, SessionStart, Notification; remove the skip at `hooks.rs:68` | ADR 0007; Codex [#2109](https://github.com/openai/codex/issues/2109) (525 👍) | Zero cost when unconfigured. Effort M |
+| R5 | **Reasoning control per step** (perf). Profile `reasoning = auto\|on\|off`; auto on for the first reply of a turn and after a failed tool result | Fixture off\|on (line 41); native API `reasoning` field ([docs](https://lmstudio.ai/docs/developer/rest/chat)); OpenAI-compatible endpoint support unverified; LM Studio 0.4.6 rejected it for 4B in one report ([#1990](https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/1990), unverified) | Hypothesis: 4b wall time -20%, no success loss; cache tail-only if the template changes only the generation suffix (unverified). Effort S |
+| R6 | **Workspace undo covering Bash and subagents** (usability; beats Claude Code). Snapshot the tracked and untracked tree into a private ref with a throwaway index before mutating Bash calls and subagent runs; `/undo` and `/rewind` restore | `checkpoint.rs:16`; [Claude Code docs](https://code.claude.com/docs/en/checkpointing); Codex [#9203](https://github.com/openai/codex/issues/9203) (507 👍) | One hash pass per mutating Bash call; ignored files not covered. Effort M |
+| R7 | **Eval statistics and a harder task set** (enabler). Paired A/B on the same seeds, Wilson 95% CIs, sign test; per-request prefill (TTFT, `first_token_ms` at `eval.rs:614`) vs decode tok/s and cache-miss count; 10-20 multi-file tasks in larger repos; optional Aider-polyglot subset (licence check) | 39 runs gives CIs of about ±15 points; M2 repo-map test inconclusive on tiny repos (`DONE.md:657`) | No dep. Effort M |
+| R8 | **Guided setup and `praxis doctor`** (intuitiveness). Checks Landlock, LM Studio server, RAM/VRAM headroom; lists models with a fit estimate (`lms load --estimate-only` if on PATH, [changelog](https://lmstudio.ai/docs/developer/api-changelog) 0.3.27; else `size_bytes`); proposes model, context and reasoning; writes config; VS Code first-run walkthrough over ACP | OpenCode [#6231](https://github.com/anomalyco/opencode/issues/6231) (250 👍); Goose #4197 (no link in the research); LM Studio 4k trap | Effort S-M |
+| R9 | **Latency and cache transparency** (usability, differentiator). Footer estimates the wait ("prefill ~18k tok ≈ 14 s") and shows cache hit or miss from TTFT ÷ measured prefill rate, with the likely cause. Extends T15.4; core sends `_meta.praxis.timing` | `TODO.md` complaints; presence indicators ([2502.18658](https://arxiv.org/abs/2502.18658)) | Effort S |
+| R10 | **Prefix prewarm** (perf). On session open, after a model swap back from a subagent, and after `/compact`, send the stable prefix with `max_tokens` 1 while the user types | [2601.06007](https://arxiv.org/html/2601.06007v2): system-prompt caching gives the most consistent latency benefit. Hypothesis: first-turn TTFT -50% or more for 8k+ prefixes; on hybrids only if a checkpoint lands at the prefix end (unverified; R1 decides) | Effort S |
+| R11 | **MTP and draft-model decode for large models** (perf). Profile `draft_model` and MTP at load | LM Studio [v0.3.10](https://lmstudio.ai/blog/lmstudio-v0.3.10) ("up to 1.5-3x"); REST load acceptance of `speculative_draft_*` unverified. 1.5-2.07× generation on Qwen3.6-27B MTP, RTX 3090 ([post](https://jeanfbrito.github.io/posts/mtp-qwen3.6-27b-llama-cpp/)); prefill -22-26% and context loss on 16 GB (dev.to) | Gain only where decode dominates. Effort S once R2 exists |
+| R12 | **Verifier-gated sequential retry** (perf). When R3's gate still fails after 2 rounds, restore the turn checkpoint and re-run with a new seed and a short failure note, up to k=2 | SWE-ZERO/HERO Best@K up to +7.9% for small models ([2604.01496](https://arxiv.org/pdf/2604.01496)); SWE-World TTS@8 55.0→68.2 ([2602.03419](https://arxiv.org/pdf/2602.03419)). Both server-scale; one-GPU gain unverified | Hypothesis: +1-2 tasks of 13 on 4b at 2× wall time or less, on failing tasks only. Effort M; depends on R3, R6 |
+| R13 | **`/btw` side question** (usability). Answers from current context, no tools, never added to history; separate slot (parallel 2 or more) so the main cache is untouched | OpenCode [#16992](https://github.com/anomalyco/opencode/issues/16992) (214 👍) citing Claude Code `/btw` | Cold slot means a full prefill. Effort S |
+| R14 | **Semantic code search via an LM Studio embedding model** (perf; revisits a Won't-have). Background index over `/v1/embeddings`; Search tool returns ranked spans | [2610.33958](https://arxiv.org/abs/2610.33958): 9 open models, 170k episodes. Tools raised localisation Acc@10 +0.06-0.10 for 14B and below, mostly from the embedding index; placebo tools hurt; a 4B model acts on a shown answer only 24% of the time. Modest | VRAM cost unverified. Effort L; owner must lift the Won't-have |
+| R15 | **Post-edit diagnostics outside VS Code** (usability). ACP and CLI: after Edit or Write, run the profile's lint command on the touched file and append errors | Codex LSP request [#8745](https://github.com/openai/codex/issues/8745) (516 👍); no controlled success evidence for LSP feedback ([2510.22907](https://arxiv.org/abs/2510.22907), theory only), so success gain unverified | Tail only. Effort S |
+
+**Already strong** (keep; each is a Praxis feature, cited where the report did)
+
+- Small-model repair in code: per-model parsers, JSON repair, schema validation, constrained `json_schema` retry (`agent/recovery.rs`, `provider/chat.rs:155-158`), loop detection. Fair rerun on qwen3.5-4b: 20/39 vs OpenCode 16/39, 37.7 s vs 59.2 s mean wall (`README.md:138-141`, `docs/baseline.md`). OpenCode looped about 170 tool calls into the 900 s limit on 4b.
+- Context safety: reads the real loaded context and loads with the requested one, refusing a smaller load (`provider/admin.rs:124-149`); LM Studio HTTP-200 overflow detected (ADR 0002).
+- Prompt-cache-aware design: append-only prefix, rare batched masking, capped tool output spooled to a file (`context/prefix.rs`, `context/compaction.rs`, `context/budget.rs:102`). Pending R1 for hybrids.
+- Small tool surface: 6 built-ins plus Agent, with an indexed (deferred-schema) MCP mode. Matches [Less is More](https://arxiv.org/html/2411.15399v1) and [Tool-DC](https://arxiv.org/html/2603.11495v1). Edit search/replace with tolerant matching matches [Diff-XYZ](https://arxiv.org/abs/2510.12487).
+- Safety in code: Landlock no-network sandbox, hard denials for secrets, MCP tool pinning, trust gate, two injection evals. Covers Codex "exclude sensitive files" request ([#2847](https://github.com/openai/codex/issues/2847), 474 👍).
+- Claude Code drop-in: AGENTS.md and CLAUDE.md with lazy index lines, plugins, skills, agents, settings. Claude Code AGENTS.md request has 5,197 👍 ([#6235](https://github.com/anthropics/claude-code/issues/6235)).
+- Plan mode, `/undo` and `/rewind`, resume, queued prompts, turn-end notification, RAM/VRAM and context meter, ACP server usable from Zed (Crush ACP request has 82 👍, [#990](https://github.com/charmbracelet/crush/issues/990)).
+- Public eval board against a competitor with proven checks (`./scripts/prove-evals`); fully Rust and wasm VS Code extension with no telemetry.
+
+**Rejected**
+
+- Parallel best-of-n (n>1) on one GPU: slots split throughput and a cold slot pays full prefill; `n` support unverified. R12's sequential version keeps the cache.
+- Small-plans, big-reviews on every turn: each swap is a full reload on 16 GB (ADR 0005); already opt-in as T15.14.
+- Prompt compression (LLMLingua): lowers success on code and breaks Edit exact matching (Token reduction above).
+- KV-cache quantisation by default: can degrade quality (dev.to). Leave to R2 per model; REST load reportedly rejects KV quant fields (unverified).
+- Proactive or background suggestions: keep the only GPU busy (USER_STORIES Won't-have).
+- Node/TypeScript LSP client or webview framework: violates ADR 0001. R15 uses CLI linters.
+- Ollama or llama-server backends: contradict ADR 0004 and the Won't-have.
+- `tool_choice` "required": small models cannot end a turn, which loops.
+- Telemetry-based tuning: conflicts with the purpose. R2 learns from local evals only.
+
+**Unverified points to check first**
+
+- Whether the OpenAI-compatible endpoint accepts `reasoning` or `reasoning_effort` for qwen3.5 (R5).
+- Whether REST load accepts `speculative_draft_*` and `parallel` (R11, R1d).
+- Whether stateful `/api/v1/chat` keeps KV or recurrent state (R1c).
+- Whether parallel 4 splits context per slot or picks cold slots (R1d).
+- VRAM cost of an embedding model (R14).
+- Whether the chat template's thinking toggle only changes the generation suffix (R5, R10).
 
 ## Sources
 
