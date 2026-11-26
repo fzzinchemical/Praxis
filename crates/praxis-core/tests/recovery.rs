@@ -119,6 +119,7 @@ async fn run_with(bodies: Vec<Vec<u8>>, profile: ModelProfile, dir: &Path) -> Ru
             system_prompt: "sys".into(),
             memory: Vec::new(),
             user_memory: 0,
+            check: None,
             scoped_rules: Vec::new(),
             mask_keep_turns: 10,
             max_turn_requests: 20,

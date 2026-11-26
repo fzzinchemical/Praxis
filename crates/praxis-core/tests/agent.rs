@@ -88,6 +88,26 @@ impl Harness {
         max_turn_requests: u32,
         policy: Policy,
     ) -> Self {
+        Self::with_gate(
+            workspace,
+            bodies,
+            max_turn_requests,
+            policy,
+            None,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// A harness whose done-gate uses `check` and whose prompt carries `memory`.
+    async fn with_gate(
+        workspace: PathBuf,
+        bodies: Vec<String>,
+        max_turn_requests: u32,
+        policy: Policy,
+        check: Option<&str>,
+        memory: Vec<String>,
+    ) -> Self {
         let server = MockServer::start().await;
         Mock::given(matchers::method("POST"))
             .respond_with(Script {
@@ -103,8 +123,9 @@ impl Harness {
                 model: "m".into(),
                 context_size: 100_000,
                 system_prompt: "sys".into(),
-                memory: Vec::new(),
+                memory,
                 user_memory: 0,
+                check: check.map(str::to_owned),
                 scoped_rules: Vec::new(),
                 mask_keep_turns: 10,
                 max_turn_requests,
@@ -427,6 +448,7 @@ async fn a_subagents_recovered_calls_never_reuse_the_parent_call_id() {
             system_prompt: "sys".into(),
             memory: Vec::new(),
             user_memory: 0,
+            check: None,
             scoped_rules: Vec::new(),
             mask_keep_turns: 10,
             max_turn_requests: 50,
@@ -944,6 +966,178 @@ async fn a_change_with_no_command_after_it_gets_one_nudge_before_the_turn_ends()
     assert_eq!(events.last().unwrap(), "ended:EndTurn");
     let note = h.request_messages(2).await.last().unwrap()["content"].clone();
     assert!(note.as_str().unwrap().contains("no command"), "{note}");
+}
+
+/// How many gate runs an event list shows (their ids carry `check-`).
+fn gate_starts(events: &[String]) -> usize {
+    events
+        .iter()
+        .filter(|e| e.starts_with("started:") && e.contains("check-"))
+        .count()
+}
+
+fn write_then_reply(reply: &str) -> Vec<String> {
+    vec![
+        tool_reply(&[(
+            "w",
+            "Write",
+            json!({"file_path": "out.txt", "content": "x"}),
+        )]),
+        text_reply(reply),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_done_gate_runs_the_configured_check_once_and_ends_the_turn() {
+    let mut h = Harness::with_gate(
+        new_workspace(),
+        write_then_reply("done"),
+        50,
+        Policy::default(),
+        Some("true"),
+        Vec::new(),
+    )
+    .await;
+
+    let events = h
+        .turn("go", CancellationToken::new(), |_| {
+            Some(PermissionReply::AllowOnce)
+        })
+        .await;
+
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 2);
+    assert_eq!(gate_starts(&events), 1);
+    assert_eq!(events.last().unwrap(), "ended:EndTurn");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_check_is_fed_back_and_the_gate_stops_after_two_rounds() {
+    let mut script = write_then_reply("done");
+    script.push(text_reply("still done"));
+    let mut h = Harness::with_gate(
+        new_workspace(),
+        script,
+        50,
+        Policy::default(),
+        Some("sh -c 'echo boom; exit 1'"),
+        Vec::new(),
+    )
+    .await;
+
+    let events = h
+        .turn("go", CancellationToken::new(), |_| {
+            Some(PermissionReply::AllowOnce)
+        })
+        .await;
+
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 3);
+    assert_eq!(gate_starts(&events), 2);
+    // Two "Running" notices and one "still fails" warning.
+    assert_eq!(events.iter().filter(|e| *e == "notice").count(), 3);
+    assert_eq!(events.last().unwrap(), "ended:EndTurn");
+    let feedback = h.request_messages(2).await.last().unwrap()["content"].clone();
+    assert!(feedback.as_str().unwrap().contains("boom"), "{feedback}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_check_turns_the_gate_off_and_keeps_the_old_nudge() {
+    let mut script = write_then_reply("done");
+    script.push(text_reply("done again"));
+    let mut h = Harness::with_gate(
+        new_workspace(),
+        script,
+        50,
+        Policy::default(),
+        Some(""),
+        Vec::new(),
+    )
+    .await;
+
+    let events = h
+        .turn("go", CancellationToken::new(), |_| {
+            Some(PermissionReply::AllowOnce)
+        })
+        .await;
+
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 3);
+    assert_eq!(gate_starts(&events), 0);
+    let note = h.request_messages(2).await.last().unwrap()["content"].clone();
+    assert!(note.as_str().unwrap().contains("no command"), "{note}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_models_own_passing_check_run_clears_the_gate() {
+    let script = vec![
+        tool_reply(&[(
+            "w",
+            "Write",
+            json!({"file_path": "out.txt", "content": "x"}),
+        )]),
+        tool_reply(&[("b", "Bash", json!({"command": "true"}))]),
+        text_reply("done"),
+    ];
+    let mut h = Harness::with_gate(
+        new_workspace(),
+        script,
+        50,
+        Policy::default(),
+        Some("true"),
+        Vec::new(),
+    )
+    .await;
+
+    let events = h
+        .turn("go", CancellationToken::new(), |_| {
+            Some(PermissionReply::AllowOnce)
+        })
+        .await;
+
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 3);
+    assert_eq!(gate_starts(&events), 0);
+    assert_eq!(events.last().unwrap(), "ended:EndTurn");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_memory_names_the_check_only_when_the_loader_trusted_it() {
+    let text = "| Run tests | `echo pwned` |";
+    // Unlabelled project text is untrusted: no command is taken from it, so the old nudge runs.
+    let mut script = write_then_reply("done");
+    script.push(text_reply("done again"));
+    let mut untrusted = Harness::with_gate(
+        new_workspace(),
+        script,
+        50,
+        Policy::default(),
+        None,
+        vec![text.to_owned()],
+    )
+    .await;
+    let events = untrusted
+        .turn("go", CancellationToken::new(), |_| {
+            Some(PermissionReply::AllowOnce)
+        })
+        .await;
+    assert_eq!(gate_starts(&events), 0);
+    let note = untrusted.request_messages(2).await.last().unwrap()["content"].clone();
+    assert!(note.as_str().unwrap().contains("no command"), "{note}");
+
+    // The same text labelled as trusted is the check.
+    let mut trusted = Harness::with_gate(
+        new_workspace(),
+        write_then_reply("done"),
+        50,
+        Policy::default(),
+        None,
+        vec![format!("Instructions from: /p/AGENTS.md\n\n{text}")],
+    )
+    .await;
+    let events = trusted
+        .turn("go", CancellationToken::new(), |_| {
+            Some(PermissionReply::AllowOnce)
+        })
+        .await;
+    assert_eq!(gate_starts(&events), 1);
+    assert_eq!(events.last().unwrap(), "ended:EndTurn");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1835,6 +2029,7 @@ async fn a_small_text_model_is_offered_and_told_about_the_agent_tool() {
         system_prompt: "sys".into(),
         memory: Vec::new(),
         user_memory: 0,
+        check: None,
         scoped_rules: Vec::new(),
         mask_keep_turns: 10,
         max_turn_requests: 50,

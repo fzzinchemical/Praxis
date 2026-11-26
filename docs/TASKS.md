@@ -633,6 +633,7 @@ flowchart LR
   - **Why:** the commonest small-model failure is stopping early with a wrong fix (4b seeded-bug-duration 0/3, README:146). The current nudge only asks the model to run checks (`agent/mod.rs:1041`).
   - **Needs:** none.
   - **Done when:** after an edit and before `end_turn`, the harness runs the check command (`[agent] check`, else AGENTS.md's Commands table, else detection such as `Cargo.toml` → `cargo test`) in the Bash sandbox and appends failures as a tool result, at most 2 rounds. Fake-server tests cover pass and fail. A targeted eval on `tag:edit` shows success up with wall time at most +30%.
+  - **Status:** Gate implemented with fake-server tests; the targeted eval (Done when) is queued for the owner.
 
 - [ ] **T16.5 All Claude Code hook events** (§12, ADR 0007) · compat
   - **Why:** only `PreToolUse` runs; every other event is skipped with a warning (`hooks.rs:68`). Codex's matching request has 525 👍.

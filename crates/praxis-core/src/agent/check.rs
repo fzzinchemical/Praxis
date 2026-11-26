@@ -96,6 +96,81 @@ pub fn detect(root: &Path) -> Option<(String, &'static str)> {
     None
 }
 
+impl CheckSource {
+    /// The source as the notice names it.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Config => "config",
+            Self::AgentsMd => "AGENTS.md",
+            Self::Detected(file) => file,
+        }
+    }
+}
+
+/// What one run of the check command showed (the done-gate, SPEC §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckOutcome {
+    Passed,
+    Failed,
+    /// Refused, denied or invalid: the check never ran.
+    NotRun,
+}
+
+/// The Bash notes that mean the command failed; they end the output (bash.rs).
+const FAILURE_NOTES: [&str; 4] = [
+    "[exit code ",
+    "[killed by a signal]",
+    "[Timed out after",
+    "[Cancelled",
+];
+
+/// Classifies a Bash result: `succeeded` is whether the call ran (not refused or denied); a
+/// failure note in the last five lines means the check failed.
+pub fn check_outcome(content: &str, succeeded: bool) -> CheckOutcome {
+    if !succeeded {
+        return CheckOutcome::NotRun;
+    }
+    let lines: Vec<&str> = content.lines().collect();
+    let failed = lines[lines.len().saturating_sub(5)..]
+        .iter()
+        .any(|line| FAILURE_NOTES.iter().any(|note| line.contains(note)));
+    if failed {
+        CheckOutcome::Failed
+    } else {
+        CheckOutcome::Passed
+    }
+}
+
+/// The last 60 lines of `content`, cut to at most 4000 bytes on a char boundary.
+pub fn failure_tail(content: &str) -> String {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut tail = lines[lines.len().saturating_sub(60)..].join("\n");
+    if tail.len() > 4000 {
+        let mut start = tail.len() - 4000;
+        while !tail.is_char_boundary(start) {
+            start += 1;
+        }
+        tail = tail[start..].to_owned();
+    }
+    tail
+}
+
+/// `check_outcome` for a Bash result from `run_call`. A command that exits non-zero is an error
+/// result too, so `succeeded` alone would call a failed check "not run"; its failure note shows
+/// that it ran.
+pub fn gate_outcome(content: &str, succeeded: bool) -> CheckOutcome {
+    let ran = succeeded || check_outcome(content, true) == CheckOutcome::Failed;
+    check_outcome(content, ran)
+}
+
+/// Whether a model's Bash arguments name exactly `command` (trimmed).
+pub fn is_check_call(arguments: &str, command: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(arguments)
+        .ok()
+        .and_then(|json| json["command"].as_str().map(|c| c.trim() == command))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +351,66 @@ mod tests {
             detect(&dir),
             Some(("cargo test --quiet".into(), "Cargo.toml"))
         );
+    }
+
+    #[test]
+    fn check_outcome_classifies_output() {
+        assert_eq!(check_outcome("ok\n", true), CheckOutcome::Passed);
+        assert_eq!(
+            check_outcome("boom\n[exit code 1]", true),
+            CheckOutcome::Failed
+        );
+        assert_eq!(
+            check_outcome("[killed by a signal]", true),
+            CheckOutcome::Failed
+        );
+        assert_eq!(
+            check_outcome("[Timed out after 5s]", true),
+            CheckOutcome::Failed
+        );
+        assert_eq!(check_outcome("[Cancelled]", true), CheckOutcome::Failed);
+        assert_eq!(check_outcome("[exit code 1]", false), CheckOutcome::NotRun);
+    }
+
+    #[test]
+    fn check_gate_outcome_counts_a_non_zero_exit_as_run() {
+        // An exit code makes the result an error, but the command ran and failed.
+        assert_eq!(
+            gate_outcome("boom\n[exit code 1]", false),
+            CheckOutcome::Failed
+        );
+        assert_eq!(gate_outcome("ok", false), CheckOutcome::NotRun);
+        assert_eq!(gate_outcome("ok", true), CheckOutcome::Passed);
+    }
+
+    #[test]
+    fn check_outcome_looks_only_at_the_last_five_lines() {
+        let early = "[exit code 1]\n1\n2\n3\n4\n5\n";
+        assert_eq!(check_outcome(early, true), CheckOutcome::Passed);
+        assert_eq!(
+            check_outcome("x\n[exit code 2]", true),
+            CheckOutcome::Failed
+        );
+    }
+
+    #[test]
+    fn check_failure_tail_keeps_60_lines_and_4000_bytes() {
+        let lines: Vec<String> = (0..100).map(|n| format!("line {n}")).collect();
+        let tail = failure_tail(&lines.join("\n"));
+        assert!(tail.starts_with("line 40\n"));
+        assert!(tail.ends_with("line 99"));
+        let long = "é".repeat(3000);
+        assert!(failure_tail(&long).len() <= 4000);
+    }
+
+    #[test]
+    fn check_is_check_call_matches_trimmed_command_only() {
+        assert!(is_check_call(r#"{"command":" cargo test "}"#, "cargo test"));
+        assert!(!is_check_call(
+            r#"{"command":"cargo test -p x"}"#,
+            "cargo test"
+        ));
+        assert!(!is_check_call("not json", "cargo test"));
+        assert!(!is_check_call(r#"{"cmd":"cargo test"}"#, "cargo test"));
     }
 }

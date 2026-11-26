@@ -1412,6 +1412,7 @@ async fn run(
         system_prompt: system_prompt(),
         memory,
         user_memory,
+        check: config.agent.check.clone(),
         scoped_rules: praxis_core::context::prefix::load_scoped_rules(
             &workspace,
             claude_dir.as_deref(),

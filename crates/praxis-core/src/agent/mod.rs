@@ -10,6 +10,7 @@ use self::loop_detection::LoopDetector;
 use self::report::{Report, ToolLog};
 use self::runaway::RunawayDetector;
 pub mod check;
+use self::check::CheckOutcome;
 pub mod profile;
 pub mod recovery;
 
@@ -141,6 +142,8 @@ pub struct AgentConfig {
     pub memory: Vec<String>,
     /// How many leading `memory` files are the user's own; they are kept ahead of project files.
     pub user_memory: usize,
+    /// The done-gate's check command (T16.4): `None` detects one, `Some("")` turns the gate off.
+    pub check: Option<String>,
     /// Path-scoped rules, appended once when a matching file is first touched (SPEC §12).
     pub scoped_rules: Vec<ScopedRule>,
     /// How many recent turns keep their tool output when history is masked (SPEC §7).
@@ -937,6 +940,22 @@ impl Agent {
         // A change not yet followed by a command, and whether the nudge for it was already sent.
         let mut unchecked = false;
         let mut nudged = false;
+        // The done-gate (T16.4): the check resolves once per turn. Only project files the loader
+        // labelled as trusted (`Instructions from: `) may name a command; repository text may not.
+        let trusted_project = self.config.memory
+            [self.config.user_memory.min(self.config.memory.len())..]
+            .iter()
+            .filter(|text| text.starts_with("Instructions from: "))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let gate = check::resolve(
+            self.config.check.as_deref(),
+            (!trusted_project.is_empty()).then_some(trusted_project.as_str()),
+            self.tools.workspace(),
+        );
+        let mut edited_since_check = false;
+        let mut gate_runs = 0u32;
         loop {
             if self.log_error.is_some() {
                 return StopReason::LogFailed;
@@ -1035,7 +1054,77 @@ impl Agent {
                     }
                     return StopReason::MaxTokens;
                 }
-                if unchecked && !nudged {
+                if let Some((command, source)) = &gate {
+                    if edited_since_check && gate_runs < 2 {
+                        if turn.cancel.is_cancelled() {
+                            return StopReason::EndTurn;
+                        }
+                        gate_runs += 1;
+                        let call = ToolCall {
+                            id: format!(
+                                "{}check-{}",
+                                self.call_prefix,
+                                self.history.len() + self.summarised_messages
+                            ),
+                            name: "Bash".to_owned(),
+                            arguments: json!({"command": command, "description": "Run the project's checks before finishing"}).to_string(),
+                        };
+                        turn.emit(AgentEvent::Notice {
+                            severity: Severity::Info,
+                            title: "Running the project's check".to_owned(),
+                            detail: Some(format!("{command} (from {})", source.label())),
+                        })
+                        .await;
+                        self.record(Message::Assistant {
+                            content: None,
+                            tool_calls: vec![call.clone()],
+                        });
+                        let (content, succeeded) = self.run_call(&call, turn, None).await;
+                        match check::gate_outcome(&content, succeeded) {
+                            CheckOutcome::Passed => {
+                                self.record(Message::Tool {
+                                    tool_call_id: call.id,
+                                    content,
+                                });
+                                return StopReason::EndTurn;
+                            }
+                            CheckOutcome::NotRun => {
+                                turn.emit(AgentEvent::Notice {
+                                    severity: Severity::Warning,
+                                    title: "The check didn't run".to_owned(),
+                                    detail: Some(command.clone()),
+                                })
+                                .await;
+                                self.record(Message::Tool {
+                                    tool_call_id: call.id,
+                                    content,
+                                });
+                                return StopReason::EndTurn;
+                            }
+                            CheckOutcome::Failed => {
+                                let tail = check::failure_tail(&content);
+                                self.record(Message::Tool {
+                                    tool_call_id: call.id,
+                                    content,
+                                });
+                                if gate_runs >= 2 {
+                                    turn.emit(AgentEvent::Notice {
+                                        severity: Severity::Warning,
+                                        title: "The check still fails after 2 rounds".to_owned(),
+                                        detail: Some(command.clone()),
+                                    })
+                                    .await;
+                                    return StopReason::EndTurn;
+                                }
+                                // The marker keeps this out of turn numbering (`Message::starts_turn`).
+                                self.record(Message::User {
+                                    content: format!("{MEMORY_MARK}The harness ran the project's check `{command}` after your edits, and it failed:\n{tail}\nFix the cause, or say why you can't, before you finish."),
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                } else if unchecked && !nudged {
                     nudged = true;
                     // The marker keeps this out of turn numbering (`Message::starts_turn`).
                     self.record(Message::User {
@@ -1079,8 +1168,17 @@ impl Agent {
                         "Edit" | "Write" if succeeded => {
                             detector.reset();
                             unchecked = true;
+                            edited_since_check = true;
                         }
-                        "Bash" => unchecked = false,
+                        "Bash" => {
+                            unchecked = false;
+                            if let Some((command, _)) = &gate
+                                && check::is_check_call(&call.arguments, command)
+                                && check::gate_outcome(&content, succeeded) == CheckOutcome::Passed
+                            {
+                                edited_since_check = false;
+                            }
+                        }
                         _ => {}
                     }
                     content
