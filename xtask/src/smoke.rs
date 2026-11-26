@@ -24,6 +24,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const MODEL: &str = "m";
 const PROMPT: &str = "Say hi";
 const REPLY: &str = "Hello from the fake model";
+/// The turn that keeps running after its chat panel is closed.
+const BACKGROUND_REPLY: &str = "Finished while you were away";
 /// Our UI document: VS Code nests the webview's content in the host frame's `active-frame`.
 pub(crate) const FRAME: &str =
     "(document.getElementById('active-frame')?.contentDocument ?? document)";
@@ -106,7 +108,12 @@ pub async fn vscode_smoke(shots: Option<PathBuf>) -> Result<()> {
         .spawn()
         .context("failed to start xvfb-run")?;
 
-    let result = match tokio::time::timeout(OVERALL, drive(port, &mut code, shots.as_ref())).await {
+    let result = match tokio::time::timeout(
+        OVERALL,
+        drive(port, &mut code, shots.as_ref(), Some(&server)),
+    )
+    .await
+    {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!("timed out after {OVERALL:?}")),
     };
@@ -122,7 +129,13 @@ pub async fn vscode_smoke(shots: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-async fn drive(port: u16, code: &mut Child, shots: Option<&Shots<'_>>) -> Result<()> {
+/// `server` scripts the background turn; without it that step is skipped.
+async fn drive(
+    port: u16,
+    code: &mut Child,
+    shots: Option<&Shots<'_>>,
+    server: Option<&MockServer>,
+) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(60);
     let page = wait_target(port, code, until, is_workbench)
         .await?
@@ -143,18 +156,98 @@ async fn drive(port: u16, code: &mut Child, shots: Option<&Shots<'_>>) -> Result
     if let Some(shots) = shots {
         shots::take(shots, &mut workbench, &mut ui).await?;
     }
+    // Panels that were closed or replaced; the restart step must not pick them up.
+    let mut stale = vec![webview.clone()];
+    if let Some(server) = server {
+        let fresh = background_chat(port, &mut workbench, &mut ui, &webview, server).await?;
+        stale.push(fresh);
+    }
     // An extension host restart kills the agent; the panel must come back wired to a new one.
     eprintln!("vscode-smoke: restarting the extension host");
     run_command(&mut workbench, "Developer: Restart Extension Host").await?;
-    let webview = restored_chat(port, &webview).await?;
+    let webview = chat_showing(port, REPLY, &stale).await?;
     eprintln!("vscode-smoke: sending a prompt to the restored chat");
     // The restored session replays the first reply, so a second one proves the new agent answers.
     send_prompt(&mut Cdp::connect(&webview).await?, 2).await
 }
 
-/// The chat reopened after the restart: a new webview whose transcript replays the first reply.
-/// VS Code can leave the dead panel's target listed for a moment, so `old` is skipped.
-async fn restored_chat(port: u16, old: &str) -> Result<String> {
+/// Closes the chat while its turn runs, then opens the finished chat from the notification.
+/// Returns the new chat's webview url.
+async fn background_chat(
+    port: u16,
+    workbench: &mut Cdp,
+    ui: &mut Cdp,
+    closed: &str,
+    server: &MockServer,
+) -> Result<String> {
+    // Only the first chat request is held back; `send_prompt`'s later turns get the normal reply.
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(sse(BACKGROUND_REPLY), "text/event-stream")
+                .set_delay(Duration::from_secs(8)),
+        )
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+    eprintln!("vscode-smoke: submitting a turn, then closing the chat");
+    ui.eval(&format!(
+        "(() => {{ {FRAME}.getElementById('prompt').value = {}; {FRAME}.getElementById('prompt-form').requestSubmit(); }})()",
+        json!("Keep going without me")
+    ))
+    .await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    run_command(workbench, "View: Close Editor").await?;
+    wait_for_text(
+        workbench,
+        "keeps working on this chat in the background",
+        10,
+    )
+    .await?;
+    wait_for_text(workbench, "finished a chat in the background", 40).await?;
+    eprintln!("vscode-smoke: clicking Open chat on the finished notification");
+    click_text(workbench, "Open chat").await?;
+    chat_showing(port, BACKGROUND_REPLY, &[closed.to_owned()]).await
+}
+
+/// Polls the workbench's visible text until it contains `text`.
+async fn wait_for_text(workbench: &mut Cdp, text: &str, seconds: u64) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let shown = workbench.eval("document.body.innerText").await?;
+        if shown.as_str().is_some_and(|body| body.contains(text)) {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            bail!("{text:?} never appeared in the VS Code window");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Clicks the first button-like element whose whole text is `text`, retrying until one exists.
+async fn click_text(workbench: &mut Cdp, text: &str) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(10);
+    let script = format!(
+        "(() => {{ const el = [...document.querySelectorAll('a, button, [role=button]')].find(e => e.innerText.trim() === {}); if (!el) return false; el.click(); return true; }})()",
+        json!(text)
+    );
+    loop {
+        if workbench.eval(&script).await?.as_bool() == Some(true) {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            bail!("no {text:?} button in the VS Code window");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// The chat whose transcript shows `text`, skipping the webviews listed in `stale`. VS Code can
+/// leave a closed panel's target listed for a moment, so those are skipped.
+async fn chat_showing(port: u16, text: &str, stale: &[String]) -> Result<String> {
     let until = Instant::now() + Duration::from_secs(60);
     while Instant::now() < until {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -169,7 +262,7 @@ async fn restored_chat(port: u16, old: &str) -> Result<String> {
             .flatten()
             .filter(|t| is_webview(t));
         for url in urls.filter_map(|t| t["webSocketDebuggerUrl"].as_str()) {
-            if url == old {
+            if stale.iter().any(|old| old == url) {
                 continue;
             }
             let Ok(mut ui) = Cdp::connect(url).await else {
@@ -184,7 +277,7 @@ async fn restored_chat(port: u16, old: &str) -> Result<String> {
             else {
                 continue;
             };
-            if shown.as_str().is_some_and(|text| text.contains(REPLY)) {
+            if shown.as_str().is_some_and(|body| body.contains(text)) {
                 return Ok(url.to_owned());
             }
         }
@@ -309,17 +402,21 @@ async fn fake_server() -> MockServer {
         .respond_with(ResponseTemplate::new(200).set_body_json(models))
         .mount(&server)
         .await;
-    let sse = format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({"choices": [{"delta": {"content": REPLY}, "finish_reason": null}]}),
-        json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
-    );
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(sse(REPLY), "text/event-stream"))
         .mount(&server)
         .await;
     server
+}
+
+/// One streamed chat completion that says `text` and stops.
+fn sse(text: &str) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({"choices": [{"delta": {"content": text}, "finish_reason": null}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+    )
 }
 
 /// Stops VS Code and everything in its process group (xvfb-run's Xvfb included).
@@ -609,7 +706,7 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        drive(port, &mut code, None).await.unwrap();
+        drive(port, &mut code, None, None).await.unwrap();
     }
 
     #[test]
