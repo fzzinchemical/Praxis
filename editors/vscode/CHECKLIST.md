@@ -2,13 +2,13 @@
 
 Manual checks for what native tests can't reach (SPEC §14). Install with `cargo xtask vsix` into an isolated profile: `env -i HOME=$HOME PATH=$PATH DISPLAY=$DISPLAY code --user-data-dir <tmp> --extensions-dir <tmp> --install-extension target/praxis.vsix`, then open a folder with the same flags.
 
-- [ ] **Open panel, send prompt, see a response (T5.2).** Set `praxis.binaryPath` in user settings, run "Praxis: Open Chat", wait for `ready`, send "Say hi". Reply text streams in as formatted markdown and ends with "Turn ended: end_turn".
+- [ ] **Open panel, send prompt, see a response (T5.2).** Set `praxis.binaryPath` in user settings, run "Praxis: Open Chat", wait for `ready`, send "Say hi". Reply text streams in as formatted markdown and ends with a "Done · … tool calls" divider.
 - [ ] **Restart on exit (T5.2).** Kill the `praxis acp` process. The panel shows the exit, an error offers Restart, and Restart brings back `ready`.
 - [ ] **Output channel (T5.2).** The "Praxis" output channel shows the agent's stderr.
 - [ ] **Busy indicator (T5.3).** During a turn the transcript shows a pac-man with a cycling word; it disappears when the turn ends or errors, and stays static under reduced motion.
 - [ ] **Tool output (T5.3).** Ask for a file read. The tool shows as a collapsed item with its status; expanding it shows the output.
 - [ ] **Permission prompt (T5.3).** Ask for a shell command. A prompt with Allow/Reject buttons appears and takes focus; Allow runs it, Reject refuses it, and the prompt disappears after the answer.
-- [ ] **Stop (T5.3).** Start a long reply and press Stop. It ends with "Turn ended: cancelled", an open permission prompt disappears, and the next prompt works.
+- [ ] **Stop (T5.3).** Start a long reply and press Stop. It ends with a "Stopped" divider, an open permission prompt disappears, and the next prompt works.
 - [ ] **Unsafe model text (T5.3).** Ask the model to repeat `<script>alert(1)</script> [x](javascript:alert(1))` verbatim. The script shows as text, `x` is not a link, and the webview devtools console shows no CSP violation from model text.
 - [ ] **Unsaved buffer read (T5.5).** Open a file, type an edit without saving, and ask "read a.txt and quote its first line". The tool output shows the unsaved text, not the disk text. Then ask it to read `/etc/hostname`; the tool reports an error and the file is not read through the editor.
 - [ ] **Model picker (T5.5).** The composer footer shows a Model select with the LM Studio models, the current one selected. It is disabled while a turn runs. Pick another model and send a prompt: the reply comes from that model (check the output channel or the session log). Pick a model that is not loaded: it loads, or the panel shows "Could not switch model" and the old model stays selected.

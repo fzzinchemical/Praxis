@@ -231,7 +231,7 @@ fn showcase() -> Vec<Value> {
         json!({"type": "tool", "id": "g1", "title": "Grep", "arg": "unwrap()", "parent": "a1", "status": "completed", "output": "src/lexer.rs:42\nsrc/parser.rs:88"}),
         json!({"type": "subagent_usage", "id": "a1", "promptTokens": 12_400, "contextLength": 32_768}),
         json!({"type": "text", "text": "## Fix\n\nThe parser called `unwrap()` on the first character, so **empty input panicked** instead of returning an error.\n\n| File | Change |\n|---|---|\n| `src/parser.rs` | return `Error::Empty` |\n| `src/error.rs` | add the `Empty` variant |\n\n```rust\nlet Some(first) = input.chars().next() else {\n    return Err(Error::Empty);\n};\n```\n\n> The build failed because `Error` is not imported yet. I'll add the import and run the tests again.\n\n1. Import `crate::error::Error`\n2. Run `cargo test -p parser`"}),
-        json!({"type": "notice", "text": "Turn ended: end_turn"}),
+        json!({"type": "notice", "text": "Done · 12.4 s · 3 tool calls · 41 tok/s"}),
         json!({"type": "permission", "id": 99, "title": "Bash cargo test -p parser", "options": [
             {"id": "allow_once", "name": "Allow once"},
             {"id": "allow_always", "name": "Always allow"},

@@ -508,7 +508,7 @@ flowchart LR
   - **Needs:** T15.1.
   - **Done when:** a `vscode-smoke` step streams a long reply with tool cards opening and closing while the reader is at the bottom and asserts `scrollHeight - scrollTop - clientHeight <= 40` after each step. It fails first, then a pure rule in `view.rs` with a native test fixes it.
 
-- [ ] **T15.4 Turn summary row** (§11) · *Should*
+- [x] **T15.4 Turn summary row** (§11) · *Should*
   - **Why:** the "Turn ended: end_turn" divider shows a raw stop reason. Research (`TODO.md`) asks for time and speed per turn.
   - **Needs:** T15.1.
   - **Done when:** the divider reads, for example, "Done · 12.4 s · 3 tool calls · 41 tok/s", and "Stopped" or "Error: …" for other reasons. Wording comes from a `view.rs` function with native tests; tokens/s comes from the existing usage updates, or is left out when unknown.

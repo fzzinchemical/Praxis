@@ -164,6 +164,38 @@ pub fn duration_label(ms: u64) -> String {
     }
 }
 
+/// The divider text for a finished turn: the stop reason, then time, tool calls and speed when known.
+pub fn turn_summary(
+    reason: &str,
+    elapsed_ms: Option<u64>,
+    tool_calls: usize,
+    tokens_per_sec: Option<f64>,
+) -> String {
+    if let Some(error) = reason.strip_prefix("error: ") {
+        return format!("Error: {error}");
+    }
+    let head = match reason {
+        "end_turn" => "Done",
+        "cancelled" => "Stopped",
+        "max_tokens" => "Hit the output limit",
+        "max_turn_requests" => "Hit the turn's request limit",
+        other => return format!("Turn ended: {other}"),
+    };
+    let mut parts = vec![head.to_owned()];
+    if let Some(ms) = elapsed_ms {
+        parts.push(duration_label(ms));
+    }
+    match tool_calls {
+        0 => {}
+        1 => parts.push("1 tool call".to_owned()),
+        n => parts.push(format!("{n} tool calls")),
+    }
+    if let Some(rate) = tokens_per_sec {
+        parts.push(format!("{rate:.0} tok/s"));
+    }
+    parts.join(" · ")
+}
+
 /// The class of a diff line in a Write or Edit result: `add`, `del`, `hunk`, or empty for context.
 pub fn diff_kind(line: &str) -> &'static str {
     if line.starts_with("@@") {
@@ -386,6 +418,63 @@ pub fn profile_text(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_summary_names_the_stats_for_a_finished_turn() {
+        assert_eq!(
+            turn_summary("end_turn", Some(12_400), 3, Some(41.2)),
+            "Done · 12.4 s · 3 tool calls · 41 tok/s"
+        );
+        assert_eq!(
+            turn_summary("end_turn", Some(800), 1, None),
+            "Done · 800 ms · 1 tool call"
+        );
+        assert_eq!(
+            turn_summary("end_turn", Some(2_000), 0, None),
+            "Done · 2.0 s"
+        );
+    }
+
+    #[test]
+    fn turn_summary_omits_time_when_it_is_unknown() {
+        assert_eq!(
+            turn_summary("end_turn", None, 2, None),
+            "Done · 2 tool calls"
+        );
+        assert_eq!(turn_summary("cancelled", None, 0, None), "Stopped");
+    }
+
+    #[test]
+    fn turn_summary_words_the_stopped_and_limit_reasons() {
+        assert_eq!(
+            turn_summary("cancelled", Some(2_000), 0, None),
+            "Stopped · 2.0 s"
+        );
+        assert_eq!(
+            turn_summary("max_tokens", Some(5_000), 1, None),
+            "Hit the output limit · 5.0 s · 1 tool call"
+        );
+        assert_eq!(
+            turn_summary("max_turn_requests", Some(9_000), 4, None),
+            "Hit the turn's request limit · 9.0 s · 4 tool calls"
+        );
+    }
+
+    #[test]
+    fn turn_summary_shows_errors_without_stats() {
+        assert_eq!(
+            turn_summary("error: model server closed", Some(3_000), 2, Some(10.0)),
+            "Error: model server closed"
+        );
+    }
+
+    #[test]
+    fn turn_summary_keeps_the_raw_reason_for_unknown_ends() {
+        assert_eq!(
+            turn_summary("refusal", Some(1_000), 0, None),
+            "Turn ended: refusal"
+        );
+    }
 
     #[test]
     fn mcp_chips_keep_enabled_servers_and_flag_failed_ones() {

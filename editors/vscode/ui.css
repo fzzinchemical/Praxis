@@ -263,7 +263,7 @@ main {
   font-weight: 600;
 }
 
-/* Session events ("ready", "Turn ended") read as a quiet divider between turns. */
+/* Session events ("ready", the turn summary) read as a quiet divider between turns. */
 .notice {
   align-items: center;
   color: var(--praxis-muted);

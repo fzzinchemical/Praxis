@@ -800,7 +800,7 @@ impl Client {
     }
 }
 
-/// The text shown after "Turn ended:". A turn cut by the request limit names the limit and its settings.
+/// The stop reason the panel shows for a finished turn. A turn cut by the request limit names the limit and its settings.
 /// `limit` is `None` when only config.toml (or its default) sets it, since the extension can't see that value.
 pub fn done_reason(reason: &str, limit: Option<u64>) -> String {
     if reason != "max_turn_requests" {

@@ -181,6 +181,8 @@ struct Ui {
     /// Turn start and end in ms since the epoch, for elapsed time.
     started: f64,
     ended: Option<f64>,
+    /// Top-level tool calls started since the last turn ended, for the turn summary.
+    turn_tools: usize,
     /// The assistant message being streamed and its markdown so far.
     message: Option<(Element, String)>,
     /// Tool call id to its block.
@@ -501,6 +503,7 @@ pub fn start() -> Result<(), JsValue> {
         phase: Phase::Idle,
         started: js_sys::Date::now(),
         ended: Some(js_sys::Date::now()),
+        turn_tools: 0,
         message: None,
         tools: HashMap::new(),
         ready: false,
@@ -1092,6 +1095,7 @@ impl Ui {
         self.user_bubble(prompt)?;
         self.started = js_sys::Date::now();
         self.ended = None;
+        self.turn_tools = 0;
         self.phase = Phase::ProcessingPrompt;
         self.output.set_attribute("aria-busy", "true")?;
         // Static markup with no user text; CSS draws the animation and `update_working` fills the word.
@@ -1411,7 +1415,14 @@ impl Ui {
             "permission" => self.permission(message)?,
             "done" => {
                 self.idle()?;
-                self.append("p", "notice", &format!("Turn ended: {}", text("reason")))?;
+                // Replayed turns arrive before `ready` and have no real timing, so their time is left out.
+                let elapsed = self.ready.then(|| {
+                    let end = self.ended.unwrap_or(self.started);
+                    ((end - self.started).max(0.0)) as u64
+                });
+                let summary = view::turn_summary(text("reason"), elapsed, self.turn_tools, None);
+                self.turn_tools = 0;
+                self.append("p", "notice", &summary)?;
                 // A prompt left open after the turn ended can no longer be answered.
                 let stale = self.output.query_selector_all("fieldset")?;
                 for index in 0..stale.length() {
@@ -1472,6 +1483,9 @@ impl Ui {
                     None => self.output.append_child(&details).map(drop),
                 }
             })?;
+            if message["parent"].as_str().is_none() {
+                self.turn_tools += 1;
+            }
             let tool = Tool {
                 details,
                 summary,
