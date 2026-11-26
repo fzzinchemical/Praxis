@@ -945,7 +945,7 @@ impl Agent {
         let trusted_project = self.config.memory
             [self.config.user_memory.min(self.config.memory.len())..]
             .iter()
-            .filter(|text| text.starts_with("Instructions from: "))
+            .filter(|text| text.starts_with(crate::context::prefix::TRUST_LABEL))
             .cloned()
             .collect::<Vec<_>>()
             .join("\n");
@@ -1075,19 +1075,13 @@ impl Agent {
                             detail: Some(format!("{command} (from {})", source.label())),
                         })
                         .await;
-                        self.record(Message::Assistant {
-                            content: None,
-                            tool_calls: vec![call.clone()],
-                        });
+                        // Run like a model call (permissions, hooks, sandbox, the panel's card), but
+                        // kept out of the history: a made-up assistant tool call after the model's
+                        // final text would put two assistant messages in a row, which some chat
+                        // templates reject. Only a failure reaches the model, as a harness note.
                         let (content, succeeded) = self.run_call(&call, turn, None).await;
                         match check::gate_outcome(&content, succeeded) {
-                            CheckOutcome::Passed => {
-                                self.record(Message::Tool {
-                                    tool_call_id: call.id,
-                                    content,
-                                });
-                                return StopReason::EndTurn;
-                            }
+                            CheckOutcome::Passed => return StopReason::EndTurn,
                             CheckOutcome::NotRun => {
                                 turn.emit(AgentEvent::Notice {
                                     severity: Severity::Warning,
@@ -1095,18 +1089,10 @@ impl Agent {
                                     detail: Some(command.clone()),
                                 })
                                 .await;
-                                self.record(Message::Tool {
-                                    tool_call_id: call.id,
-                                    content,
-                                });
                                 return StopReason::EndTurn;
                             }
                             CheckOutcome::Failed => {
                                 let tail = check::failure_tail(&content);
-                                self.record(Message::Tool {
-                                    tool_call_id: call.id,
-                                    content,
-                                });
                                 if gate_runs >= 2 {
                                     turn.emit(AgentEvent::Notice {
                                         severity: Severity::Warning,

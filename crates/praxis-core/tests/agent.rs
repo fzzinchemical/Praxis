@@ -1035,8 +1035,23 @@ async fn a_failing_check_is_fed_back_and_the_gate_stops_after_two_rounds() {
     // Two "Running" notices and one "still fails" warning.
     assert_eq!(events.iter().filter(|e| *e == "notice").count(), 3);
     assert_eq!(events.last().unwrap(), "ended:EndTurn");
-    let feedback = h.request_messages(2).await.last().unwrap()["content"].clone();
+    let messages = h.request_messages(2).await;
+    let feedback = messages.last().unwrap()["content"].clone();
     assert!(feedback.as_str().unwrap().contains("boom"), "{feedback}");
+    // The gate's run stays out of the history: no made-up tool call, so roles still alternate.
+    let roles: Vec<&str> = messages.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert!(
+        !roles
+            .windows(2)
+            .any(|pair| pair == ["assistant", "assistant"]),
+        "{roles:?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m["tool_call_id"]
+            .as_str()
+            .is_some_and(|id| id.contains("check-"))),
+        "{messages:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
