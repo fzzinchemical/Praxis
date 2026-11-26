@@ -245,6 +245,73 @@ fn showcase() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    /// A DevTools stand-in: a screenshot is the PNG bytes "hi", every script answers with the slow
+    /// reply already rendered. Records each method called.
+    async fn fake_cdp() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let request: Value = serde_json::from_str(&text).unwrap();
+                        let method = request["method"].as_str().unwrap_or_default().to_owned();
+                        let result = if method == "Page.captureScreenshot" {
+                            json!({"data": "aGk="})
+                        } else {
+                            json!({"result": {"value": SLOW_REPLY}})
+                        };
+                        seen.lock().unwrap().push(method);
+                        let reply = json!({"id": request["id"], "result": result});
+                        ws.send(Message::text(reply.to_string())).await.unwrap();
+                    }
+                });
+            }
+        });
+        (url, calls)
+    }
+
+    #[tokio::test]
+    async fn take_saves_every_screenshot_and_restores_the_dark_theme() {
+        let (url, calls) = fake_cdp().await;
+        let server = MockServer::start().await;
+        let dir = std::env::temp_dir().join(format!("shots-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let shots = Shots {
+            dir: dir.join("out"),
+            settings: dir.join("settings.json"),
+            server: &server,
+        };
+        let mut workbench = Cdp::connect(&url).await.unwrap();
+        let mut ui = Cdp::connect(&url).await.unwrap();
+        take(&shots, &mut workbench, &mut ui).await.unwrap();
+        for theme in ["dark", "light"] {
+            for view in ["top", "bottom", "diff", "commands"] {
+                let png = shots.dir.join(format!("{theme}-{view}.png"));
+                assert_eq!(fs::read(&png).unwrap(), b"hi", "{}", png.display());
+            }
+        }
+        for extra in ["light-narrow", "light-busy"] {
+            assert!(shots.dir.join(format!("{extra}.png")).is_file(), "{extra}");
+        }
+        let settings: Value =
+            serde_json::from_str(&fs::read_to_string(&shots.settings).unwrap()).unwrap();
+        assert_eq!(settings["workbench.colorTheme"], DARK);
+        let calls = calls.lock().unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|m| m == "Emulation.clearDeviceMetricsOverride")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn base64_decodes_with_and_without_padding() {

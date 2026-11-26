@@ -416,7 +416,7 @@ pub(crate) struct Cdp {
 }
 
 impl Cdp {
-    async fn connect(url: &str) -> Result<Self> {
+    pub(crate) async fn connect(url: &str) -> Result<Self> {
         let (ws, _) = connect_async(url)
             .await
             .with_context(|| format!("CDP websocket {url}"))?;
