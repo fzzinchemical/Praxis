@@ -1351,6 +1351,8 @@ impl Ui {
                 self.close_message()?;
                 self.user_bubble(text("text"))?;
             }
+            // A prompt sent before this panel reattached to a background chat.
+            "turn" => self.begin(text("text"))?,
             "reverted" => {
                 if let Some(path) = message["path"].as_str() {
                     self.mark_reverted(path)?;

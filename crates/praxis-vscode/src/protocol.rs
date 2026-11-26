@@ -457,6 +457,8 @@ pub struct Client {
     loading: Option<String>,
     /// Set while a crashed session reloads, so its replayed history is not shown twice.
     recovering: bool,
+    /// Whether a prompt was sent and its turn has not ended.
+    turn_open: bool,
 }
 
 impl Client {
@@ -471,6 +473,7 @@ impl Client {
             modes: None,
             loading: None,
             recovering: false,
+            turn_open: false,
         };
         (client, initialize())
     }
@@ -487,6 +490,16 @@ impl Client {
         self.session.as_deref()
     }
 
+    /// Whether a permission request is waiting for the user's answer.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Whether a prompt was sent and its turn has not ended.
+    pub fn turn_open(&self) -> bool {
+        self.turn_open
+    }
+
     /// The `session/prompt` line, or `None` while no session is open yet.
     pub fn prompt(&mut self, text: &str, context: &Context) -> Option<String> {
         let session = self.session.as_deref()?;
@@ -494,6 +507,7 @@ impl Client {
         let params = json!({"sessionId": session, "prompt": blocks});
         let line = request(self.next_id, "session/prompt", params);
         self.next_id += 1;
+        self.turn_open = true;
         Some(line)
     }
 
@@ -584,6 +598,19 @@ impl Client {
     }
 
     pub fn on_line(&mut self, line: &str) -> Reaction {
+        let reaction = self.react(line);
+        if reaction
+            .show
+            .as_ref()
+            .is_some_and(|show| show["type"] == "done")
+        {
+            self.turn_open = false;
+        }
+        reaction
+    }
+
+    /// The reaction to one line from the agent; `on_line` tracks the turn around it.
+    fn react(&mut self, line: &str) -> Reaction {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return show(notice(&format!("unreadable agent output: {line}")));
         };
@@ -1585,6 +1612,38 @@ mod tests {
     }
 
     const ASK: &str = r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t","title":"Bash"},"options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"reject_once","name":"Reject","kind":"reject_once"}]}}"#;
+
+    #[test]
+    fn waiting_follows_open_permission_requests() {
+        let mut client = session();
+        assert!(!client.waiting());
+        client.on_line(ASK);
+        assert!(client.waiting());
+        client.answer(&json!(7), Some("allow_once"));
+        assert!(!client.waiting());
+        client.on_line(ASK);
+        assert!(client.waiting());
+        client.cancel();
+        assert!(!client.waiting());
+    }
+
+    #[test]
+    fn turn_open_follows_prompts_until_their_turn_ends() {
+        let mut client = session();
+        assert!(!client.turn_open());
+        assert!(client.prompt("hi", &Context::default()).is_some());
+        assert!(client.turn_open());
+        client.on_line(r#"{"jsonrpc":"2.0","id":6,"result":{"stopReason":"end_turn"}}"#);
+        assert!(!client.turn_open());
+    }
+
+    #[test]
+    fn an_error_ends_the_open_turn() {
+        let mut client = session();
+        client.prompt("hi", &Context::default());
+        client.on_line(r#"{"jsonrpc":"2.0","id":6,"error":{"code":-32603,"message":"boom"}}"#);
+        assert!(!client.turn_open());
+    }
 
     fn session() -> Client {
         let (mut client, _) = Client::start("/work");
