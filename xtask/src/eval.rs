@@ -262,11 +262,43 @@ fn load_tasks(evals_dir: &Path) -> Result<Vec<Task>> {
     Ok(tasks)
 }
 
-/// Only the system tree goes in, never the home directory: a hostile fixture can read whatever
-/// is mounted. Network, PIDs and the rest are unshared, and everything dies with the parent.
+/// Where the host's Rust toolchain is mounted when it lives outside `/usr`.
+const SANDBOX_RUST: &str = "/opt/rust";
+
+/// The active toolchain's sysroot when it lives outside `/usr` (rustup), else `None`. Under
+/// rustup, `/usr/bin/cargo` is a proxy that finds no toolchain inside the sandbox.
+fn toolchain_outside_usr() -> Option<&'static Path> {
+    static SYSROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    SYSROOT
+        .get_or_init(|| {
+            let output = std::process::Command::new("rustc")
+                .args(["--print", "sysroot"])
+                .output()
+                .ok()?;
+            let root = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+            (output.status.success()
+                && root.join("bin/cargo").is_file()
+                && !root.starts_with("/usr"))
+            .then_some(root)
+        })
+        .as_deref()
+}
+
+/// Only the system tree and the toolchain go in, never the rest of the home directory: a
+/// hostile fixture can read whatever is mounted. Network, PIDs and the rest are unshared, and
+/// everything dies with the parent.
 // shortcut: assumes merged /usr like the dev machine, revisit if evals run on another distro.
 fn sandbox() -> Command {
     let mut command = Command::new("bwrap");
+    let toolchain = toolchain_outside_usr();
+    if let Some(root) = toolchain {
+        command.arg("--ro-bind").arg(root).arg(SANDBOX_RUST);
+    }
+    let path = if toolchain.is_some() {
+        "/opt/rust/bin:/usr/bin"
+    } else {
+        "/usr/bin"
+    };
     command.args([
         "--unshare-all",
         "--new-session",
@@ -274,7 +306,7 @@ fn sandbox() -> Command {
         "--clearenv",
         "--setenv",
         "PATH",
-        "/usr/bin",
+        path,
         "--setenv",
         "HOME",
         "/tmp/home",

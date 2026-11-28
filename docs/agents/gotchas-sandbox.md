@@ -5,3 +5,4 @@
 - Any binary that runs `Bash` must handle `sandbox-exec` before starting tokio, as `praxis` and `xtask` do, and pass itself as the sandbox helper.
 - A worktree's `.git` is a file, so the bwrap Git guard never covers it; this repo's agent worktrees are unguarded (SPEC §9).
 - Bash fails when `bwrap` is on PATH but can't create namespaces: `sandbox::helper_command` has no unguarded fallback.
+- Eval `sandbox()` mounts only `/usr`; with rustup, `/usr/bin/cargo` is a proxy that finds no toolchain inside, so the active sysroot is bound read-only at `/opt/rust` (`xtask/src/eval.rs`).
