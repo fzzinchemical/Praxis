@@ -293,6 +293,15 @@ Beta 1 covers milestones M0 to M6 and most of M9 (see [docs/TASKS.md](docs/TASKS
 - Sandboxing on macOS and Windows: not planned.
 - Hooks and MCP servers run outside the sandbox. Only enable plugins you trust.
 
+### New in 2.4.0-beta
+
+- Done-gate: when a turn edited files, Praxis runs the project's check before the turn ends and hands a failure back to the model (up to 2 rounds). The command comes from `[agent] check`, the AGENTS.md Commands table, or the manifest; a project-set value needs approval. A slow check (such as a full verify) runs every such turn, so set `[agent] check` if that is unwanted.
+- VS Code: closing a chat mid-turn keeps its agent running in the background; a notice offers Stop and reports when it ends or needs permission. Reopening the session reattaches to the running agent, and sidebar rows show status dots.
+- VS Code: redesigned chat panel: prompt bubbles, compact tool cards with an actions strip, a floating command menu, and a status footer with a context meter.
+- VS Code: each turn ends with a summary, e.g. "Done · 12.4 s · 3 tool calls", or the refusal or error.
+- VS Code: the sidebar no longer mentions MCP approval.
+- Security: an untrusted project file can no longer pose as trusted instructions.
+
 ### New in 2.3.2-beta
 
 - VS Code: a chat with history opens straight at its bottom instead of scrolling down through the replay.
